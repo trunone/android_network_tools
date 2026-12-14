@@ -1,5 +1,6 @@
 package io.github.trunone.network_tools;
 
+import android.content.Context;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -8,9 +9,10 @@ import android.widget.Button;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.fragment.app.Fragment;
 
-public class ArpFragment extends Fragment {
+public class ArpFragment extends NetworkFragment {
+
+    private static final String STATE_OUTPUT = "arp_output";
 
     private TextView tvOutput;
 
@@ -27,20 +29,27 @@ public class ArpFragment extends Fragment {
         tvOutput = view.findViewById(R.id.tv_arp_output);
         Button btnRefresh = view.findViewById(R.id.btn_refresh_arp);
 
+        restoreOutput(savedInstanceState, tvOutput, STATE_OUTPUT);
         btnRefresh.setOnClickListener(v -> loadArpTable());
 
         // Auto load on first view
-        loadArpTable();
+        if (savedInstanceState == null) {
+            loadArpTable();
+        }
+    }
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        saveOutput(outState, tvOutput, STATE_OUTPUT);
     }
 
     private void loadArpTable() {
-        tvOutput.setText("Loading ARP table & probing local neighbors...");
-        android.content.Context context = getContext() != null ? getContext().getApplicationContext() : null;
-        new Thread(() -> {
-            String result = NetworkUtils.getArpTable(context);
-            if (getActivity() != null) {
-                getActivity().runOnUiThread(() -> tvOutput.setText(result));
-            }
-        }).start();
+        tvOutput.setText(R.string.loading_arp);
+        Context context = getContext();
+        final Context appContext = context != null ? context.getApplicationContext() : null;
+
+        cancelTasks();
+        runTask(tvOutput, () -> NetworkUtils.getArpTable(appContext));
     }
 }

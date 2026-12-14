@@ -9,9 +9,10 @@ import android.widget.EditText;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.fragment.app.Fragment;
 
-public class TracerouteFragment extends Fragment {
+public class TracerouteFragment extends NetworkFragment {
+
+    private static final String STATE_OUTPUT = "traceroute_output";
 
     private EditText etHost;
     private EditText etMaxHops;
@@ -34,11 +35,18 @@ public class TracerouteFragment extends Fragment {
         tvOutput = view.findViewById(R.id.tv_trace_output);
         Button btnRun = view.findViewById(R.id.btn_run_trace);
 
+        restoreOutput(savedInstanceState, tvOutput, STATE_OUTPUT);
         btnRun.setOnClickListener(v -> runTraceroute());
     }
 
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        saveOutput(outState, tvOutput, STATE_OUTPUT);
+    }
+
     private void runTraceroute() {
-        String host = etHost.getText().toString();
+        String host = etHost.getText().toString().trim();
         String hopsStr = etMaxHops.getText().toString();
         String timeoutStr = etTimeout.getText().toString();
 
@@ -56,15 +64,11 @@ public class TracerouteFragment extends Fragment {
             // default
         }
 
-        tvOutput.setText("Tracing route to " + host + "...");
+        tvOutput.setText(getString(R.string.tracing, host));
         final int finalMaxHops = maxHops;
         final int finalTimeout = timeout;
 
-        new Thread(() -> {
-            String result = NetworkUtils.traceroute(host, finalMaxHops, finalTimeout);
-            if (getActivity() != null) {
-                getActivity().runOnUiThread(() -> tvOutput.setText(result));
-            }
-        }).start();
+        cancelTasks();
+        runTask(tvOutput, () -> NetworkUtils.traceroute(host, finalMaxHops, finalTimeout));
     }
 }

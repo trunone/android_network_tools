@@ -9,9 +9,10 @@ import android.widget.Button;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.fragment.app.Fragment;
 
-public class LocalNetworkFragment extends Fragment {
+public class LocalNetworkFragment extends NetworkFragment {
+
+    private static final String STATE_OUTPUT = "local_network_output";
 
     private TextView tvNetworkInfo;
 
@@ -28,19 +29,26 @@ public class LocalNetworkFragment extends Fragment {
         tvNetworkInfo = view.findViewById(R.id.tv_network_info);
         Button btnRefresh = view.findViewById(R.id.btn_refresh);
 
+        restoreOutput(savedInstanceState, tvNetworkInfo, STATE_OUTPUT);
         btnRefresh.setOnClickListener(v -> refreshInfo());
 
-        refreshInfo();
+        if (savedInstanceState == null) {
+            refreshInfo();
+        }
+    }
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        saveOutput(outState, tvNetworkInfo, STATE_OUTPUT);
     }
 
     private void refreshInfo() {
-        tvNetworkInfo.setText("Loading...");
+        tvNetworkInfo.setText(R.string.loading);
         Context context = getContext();
-        new Thread(() -> {
-            String info = NetworkUtils.getLocalNetworkInfo(context);
-            if (getActivity() != null) {
-                getActivity().runOnUiThread(() -> tvNetworkInfo.setText(info));
-            }
-        }).start();
+        final Context appContext = context != null ? context.getApplicationContext() : null;
+
+        cancelTasks();
+        runTask(tvNetworkInfo, () -> NetworkUtils.getLocalNetworkInfo(appContext));
     }
 }

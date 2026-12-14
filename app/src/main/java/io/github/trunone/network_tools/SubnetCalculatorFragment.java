@@ -9,9 +9,10 @@ import android.widget.EditText;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.fragment.app.Fragment;
 
-public class SubnetCalculatorFragment extends Fragment {
+public class SubnetCalculatorFragment extends NetworkFragment {
+
+    private static final String STATE_OUTPUT = "subnet_output";
 
     private EditText etIp;
     private EditText etPrefix;
@@ -32,10 +33,19 @@ public class SubnetCalculatorFragment extends Fragment {
         tvOutput = view.findViewById(R.id.tv_subnet_output);
         Button btnCalculate = view.findViewById(R.id.btn_calculate_subnet);
 
+        restoreOutput(savedInstanceState, tvOutput, STATE_OUTPUT);
         btnCalculate.setOnClickListener(v -> calculateSubnet());
 
-        // Calculate on load
-        calculateSubnet();
+        // Calculate on first load; rotation keeps the previously shown result.
+        if (savedInstanceState == null) {
+            calculateSubnet();
+        }
+    }
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        saveOutput(outState, tvOutput, STATE_OUTPUT);
     }
 
     private void calculateSubnet() {

@@ -9,9 +9,10 @@ import android.widget.EditText;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.fragment.app.Fragment;
 
-public class DnsLookupFragment extends Fragment {
+public class DnsLookupFragment extends NetworkFragment {
+
+    private static final String STATE_OUTPUT = "dns_output";
 
     private EditText etHost;
     private TextView tvOutput;
@@ -30,18 +31,21 @@ public class DnsLookupFragment extends Fragment {
         tvOutput = view.findViewById(R.id.tv_dns_output);
         Button btnRun = view.findViewById(R.id.btn_run_dns);
 
+        restoreOutput(savedInstanceState, tvOutput, STATE_OUTPUT);
         btnRun.setOnClickListener(v -> runDnsLookup());
     }
 
-    private void runDnsLookup() {
-        String host = etHost.getText().toString();
-        tvOutput.setText("Resolving " + host + "...");
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        saveOutput(outState, tvOutput, STATE_OUTPUT);
+    }
 
-        new Thread(() -> {
-            String result = NetworkUtils.dnsLookup(host);
-            if (getActivity() != null) {
-                getActivity().runOnUiThread(() -> tvOutput.setText(result));
-            }
-        }).start();
+    private void runDnsLookup() {
+        String host = etHost.getText().toString().trim();
+        tvOutput.setText(getString(R.string.resolving, host));
+
+        cancelTasks();
+        runTask(tvOutput, () -> NetworkUtils.dnsLookup(host));
     }
 }

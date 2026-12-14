@@ -21,9 +21,35 @@ public class NetworkUtilsTest {
 
     @Test
     public void testInvalidHost() {
-        String expectedError = "Invalid host. Only alphanumeric characters, dots, hyphens, and colons are allowed.";
+        String expectedError = "Invalid host. Only letters, digits, dots, hyphens, and colons are allowed, and it must not start with a hyphen.";
         assertEquals(expectedError, NetworkUtils.ping("google.com; ls"));
         assertEquals(expectedError, NetworkUtils.traceroute("google.com && echo 1"));
+    }
+
+    @Test
+    public void testOptionLikeHostIsRejected() {
+        String expectedError = "Invalid host. Only letters, digits, dots, hyphens, and colons are allowed, and it must not start with a hyphen.";
+        assertEquals(expectedError, NetworkUtils.ping("-V", 1, 1));
+        assertEquals(expectedError, NetworkUtils.ping("-c1000000", 1, 1));
+        assertEquals(expectedError, NetworkUtils.traceroute("-t", 1, 1));
+        assertEquals(expectedError, NetworkUtils.dnsLookup("-V"));
+        assertEquals(expectedError, NetworkUtils.scanPorts("-V", 80, 80, 100));
+    }
+
+    @Test
+    public void testPingArgumentBounds() {
+        assertTrue(NetworkUtils.ping("127.0.0.1", 0, 1).contains("Invalid count"));
+        assertTrue(NetworkUtils.ping("127.0.0.1", 21, 1).contains("Invalid count"));
+        assertTrue(NetworkUtils.ping("127.0.0.1", 1, 0).contains("Invalid timeout"));
+        assertTrue(NetworkUtils.ping("127.0.0.1", 1, 11).contains("Invalid timeout"));
+    }
+
+    @Test
+    public void testTracerouteArgumentBounds() {
+        assertTrue(NetworkUtils.traceroute("127.0.0.1", 0, 1).contains("Invalid max hops"));
+        assertTrue(NetworkUtils.traceroute("127.0.0.1", 31, 1).contains("Invalid max hops"));
+        assertTrue(NetworkUtils.traceroute("127.0.0.1", 1, 0).contains("Invalid timeout"));
+        assertTrue(NetworkUtils.traceroute("127.0.0.1", 1, 6).contains("Invalid timeout"));
     }
 
     @Test
@@ -72,6 +98,7 @@ public class NetworkUtilsTest {
         assertTrue(NetworkUtils.scanPorts("127.0.0.1", 100, 80, 100).contains("Invalid port range"));
         assertTrue(NetworkUtils.scanPorts("127.0.0.1", 1, 70000, 100).contains("Invalid port range"));
         assertTrue(NetworkUtils.scanPorts("127.0.0.1", 1, 1500, 100).contains("Port range too large"));
+        assertTrue(NetworkUtils.scanPorts("127.0.0.1", 1, 1001, 100).contains("Port range too large"));
     }
 
     @Test
@@ -104,6 +131,16 @@ public class NetworkUtilsTest {
         assertTrue(result.contains("Broadcast Address: 10.0.0.7"));
         assertTrue(result.contains("Usable Host Range: 10.0.0.5 - 10.0.0.6"));
         assertTrue(result.contains("Total Hosts: 4"));
+        assertTrue(result.contains("Usable Hosts: 2"));
+    }
+
+    @Test
+    public void testCalculateSubnetSlash31() {
+        String result = NetworkUtils.calculateSubnet("192.168.1.1", 31);
+        assertTrue(result.contains("Subnet Mask: 255.255.255.254"));
+        assertTrue(result.contains("Network Address: 192.168.1.0"));
+        assertTrue(result.contains("Broadcast Address: 192.168.1.1"));
+        assertTrue(result.contains("Total Hosts: 2"));
         assertTrue(result.contains("Usable Hosts: 2"));
     }
 
@@ -183,6 +220,15 @@ public class NetworkUtilsTest {
     }
 
     @Test
+    public void testFormatIpGeoJsonWithoutAsn() {
+        String sampleJson = "{\"ip\":\"8.8.8.8\",\"success\":true,"
+                + "\"connection\":{\"isp\":\"Google LLC\",\"org\":\"Google LLC\"}}";
+        String formatted = NetworkUtils.formatIpGeoJson(sampleJson);
+        assertTrue(formatted.contains("ISP:          Google LLC"));
+        assertFalse(formatted.contains("ASnull"));
+    }
+
+    @Test
     public void testWhoisValidation() {
         assertEquals("Please enter a domain or IP address.", NetworkUtils.whois(null));
         assertEquals("Please enter a domain or IP address.", NetworkUtils.whois(""));
@@ -198,6 +244,12 @@ public class NetworkUtilsTest {
         String whoisRefer = "domain: EXAMPLE.COM\nrefer: whois.verisign-grs.com\n";
         assertEquals("whois.verisign-grs.com", NetworkUtils.extractReferralServer(whoisRefer));
 
+        String indented = "domain: EXAMPLE.COM\n   Registrar WHOIS Server: whois.example-registrar.com\n";
+        assertEquals("whois.example-registrar.com", NetworkUtils.extractReferralServer(indented));
+
+        String arin = "NetHandle: NET-8-8-8-0-2\nReferralServer: rwhois://rwhois.example.net:4321\n";
+        assertNull(NetworkUtils.extractReferralServer(arin));
+
         String noRefer = "domain: EXAMPLE.COM\nstatus: active";
         assertNull(NetworkUtils.extractReferralServer(noRefer));
     }
@@ -206,15 +258,15 @@ public class NetworkUtilsTest {
     public void testArpTableExecution() {
         String result = NetworkUtils.getArpTable();
         assertNotNull(result);
-        assertTrue(result.contains("NEIGHBOR / ARP CACHE"));
-        assertTrue(result.contains("ACTIVE LOCAL NEIGHBORS"));
+        assertTrue(result.contains("SYSTEM NEIGHBOR CACHE"));
+        assertTrue(result.contains("REACHABLE LOCAL HOSTS (ACTIVE PROBE)"));
     }
 
     @Test
     public void testArpTableWithContextNull() {
         String result = NetworkUtils.getArpTable(null);
         assertNotNull(result);
-        assertTrue(result.contains("NEIGHBOR / ARP CACHE"));
+        assertTrue(result.contains("SYSTEM NEIGHBOR CACHE"));
     }
 
     @Test
@@ -222,6 +274,120 @@ public class NetworkUtilsTest {
         assertEquals("Please enter a URL or host.", NetworkUtils.httpInspect(null));
         assertEquals("Please enter a URL or host.", NetworkUtils.httpInspect(""));
         assertEquals("Please enter a URL or host.", NetworkUtils.httpInspect("   "));
+    }
+
+    @Test
+    public void testIpv4Conversion() {
+        assertEquals(0xC0A80101L, NetworkUtils.ipv4ToLong("192.168.1.1"));
+        assertEquals("192.168.1.1", NetworkUtils.longToIpv4(0xC0A80101L));
+        assertEquals("0.0.0.0", NetworkUtils.longToIpv4(0));
+        assertEquals("255.255.255.255", NetworkUtils.longToIpv4(0xFFFFFFFFL));
+    }
+
+    @Test
+    public void testLanScanValidation() {
+        assertTrue(NetworkUtils.scanLan("", 0).contains("Invalid timeout"));
+        assertTrue(NetworkUtils.scanLan("192.168.1.0", 300).contains("Enter the subnet as CIDR"));
+        assertTrue(NetworkUtils.scanLan("192.168.1.0/33", 300).contains("Invalid prefix"));
+        assertTrue(NetworkUtils.scanLan("192.168.1.300/24", 300).contains("Invalid IPv4 address"));
+        assertTrue(NetworkUtils.scanLan("10.0.0.0/16", 300).contains("Range too large"));
+    }
+
+    @Test
+    public void testPingTcpValidation() {
+        assertEquals("Invalid host. Only letters, digits, dots, hyphens, and colons are allowed, and it must not start with a hyphen.",
+                NetworkUtils.pingTcp("-V", 443, 1, 1000));
+        assertTrue(NetworkUtils.pingTcp("127.0.0.1", 0, 1, 1000).contains("Invalid port"));
+        assertTrue(NetworkUtils.pingTcp("127.0.0.1", 443, 0, 1000).contains("Invalid count"));
+        assertTrue(NetworkUtils.pingTcp("127.0.0.1", 443, 1, 50).contains("Invalid timeout"));
+    }
+
+    @Test
+    public void testPingTcpOpenPort() throws Exception {
+        try (java.net.ServerSocket server = new java.net.ServerSocket(0)) {
+            Thread acceptor = new Thread(() -> {
+                try (java.net.Socket client = server.accept()) {
+                    // Accept and close.
+                } catch (Exception ignored) {
+                }
+            });
+            acceptor.start();
+            String result = NetworkUtils.pingTcp("127.0.0.1", server.getLocalPort(), 1, 1000);
+            assertTrue(result.contains("1/1 reachable"));
+            assertTrue(result.contains("open"));
+            acceptor.join(2000);
+        }
+    }
+
+    @Test
+    public void testPingHttpLocalServer() throws Exception {
+        try (java.net.ServerSocket serverSocket = new java.net.ServerSocket(0)) {
+            Thread serverThread = new Thread(() -> {
+                try (java.net.Socket client = serverSocket.accept()) {
+                    java.io.BufferedReader in = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(client.getInputStream()));
+                    String line;
+                    while ((line = in.readLine()) != null && !line.isEmpty()) {
+                        // Read request headers.
+                    }
+                    java.io.OutputStream out = client.getOutputStream();
+                    out.write(("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    out.flush();
+                } catch (Exception ignored) {
+                }
+            });
+            serverThread.start();
+            String result = NetworkUtils.pingHttp(
+                    "http://127.0.0.1:" + serverSocket.getLocalPort() + "/", 1, 2);
+            assertTrue(result.contains("1/1 responded"));
+            assertTrue(result.contains("200"));
+            serverThread.join(2000);
+        }
+    }
+
+    @Test
+    public void testSpeedTestLocalServer() throws Exception {
+        byte[] body = new byte[100 * 1024];
+        try (java.net.ServerSocket serverSocket = new java.net.ServerSocket(0)) {
+            Thread serverThread = new Thread(() -> {
+                try (java.net.Socket client = serverSocket.accept()) {
+                    java.io.BufferedReader in = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(client.getInputStream()));
+                    String line;
+                    while ((line = in.readLine()) != null && !line.isEmpty()) {
+                        // Read request headers.
+                    }
+                    java.io.OutputStream out = client.getOutputStream();
+                    out.write(("HTTP/1.1 200 OK\r\nContent-Length: " + body.length + "\r\n\r\n")
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    out.write(body);
+                    out.flush();
+                } catch (Exception ignored) {
+                }
+            });
+            serverThread.start();
+            String result = NetworkUtils.speedTest(
+                    "http://127.0.0.1:" + serverSocket.getLocalPort() + "/test");
+            assertTrue(result.contains("Downloaded:"));
+            assertTrue(result.contains("Mbps"));
+            serverThread.join(2000);
+        }
+    }
+
+    @Test
+    public void testSsdpParsing() {
+        String response = "HTTP/1.1 200 OK\r\n"
+                + "SERVER: Test/1.0 UPnP/1.1 MiniUPnPd/2.0\r\n"
+                + "ST: upnp:rootdevice\r\n"
+                + "USN: uuid:test::upnp:rootdevice\r\n"
+                + "LOCATION: http://192.168.1.1/desc.xml\r\n\r\n";
+        assertEquals("Test/1.0 UPnP/1.1 MiniUPnPd/2.0",
+                NetworkUtils.ssdpHeader(response, "server"));
+        assertEquals("upnp:rootdevice", NetworkUtils.ssdpHeader(response, "ST"));
+        String formatted = NetworkUtils.formatSsdpResponse(response, "192.168.1.1");
+        assertTrue(formatted.contains("Device: 192.168.1.1"));
+        assertTrue(formatted.contains("Location: http://192.168.1.1/desc.xml"));
     }
 
     @Test

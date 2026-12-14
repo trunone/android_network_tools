@@ -9,16 +9,16 @@ import android.widget.EditText;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.fragment.app.Fragment;
 
-public class PortScannerFragment extends Fragment {
+public class PortScannerFragment extends NetworkFragment {
+
+    private static final String STATE_OUTPUT = "port_scan_output";
 
     private EditText etHost;
     private EditText etStartPort;
     private EditText etEndPort;
     private EditText etTimeout;
     private TextView tvOutput;
-    private Thread scanThread;
 
     @Nullable
     @Override
@@ -37,15 +37,18 @@ public class PortScannerFragment extends Fragment {
         tvOutput = view.findViewById(R.id.tv_port_output);
         Button btnRun = view.findViewById(R.id.btn_run_port_scan);
 
+        restoreOutput(savedInstanceState, tvOutput, STATE_OUTPUT);
         btnRun.setOnClickListener(v -> runPortScan());
     }
 
-    private void runPortScan() {
-        if (scanThread != null && scanThread.isAlive()) {
-            scanThread.interrupt();
-        }
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        saveOutput(outState, tvOutput, STATE_OUTPUT);
+    }
 
-        String host = etHost.getText().toString();
+    private void runPortScan() {
+        String host = etHost.getText().toString().trim();
         int startPort = 1;
         try {
             startPort = Integer.parseInt(etStartPort.getText().toString());
@@ -53,7 +56,7 @@ public class PortScannerFragment extends Fragment {
             // default
         }
 
-        int endPort = 1024;
+        int endPort = 1000;
         try {
             endPort = Integer.parseInt(etEndPort.getText().toString());
         } catch (NumberFormatException e) {
@@ -67,25 +70,12 @@ public class PortScannerFragment extends Fragment {
             // default
         }
 
-        tvOutput.setText("Scanning " + host + " (ports " + startPort + "-" + endPort + ")...");
+        tvOutput.setText(getString(R.string.scanning_ports, host, startPort, endPort));
         final int finalStart = startPort;
         final int finalEnd = endPort;
         final int finalTimeout = timeout;
 
-        scanThread = new Thread(() -> {
-            String result = NetworkUtils.scanPorts(host, finalStart, finalEnd, finalTimeout);
-            if (getActivity() != null) {
-                getActivity().runOnUiThread(() -> tvOutput.setText(result));
-            }
-        });
-        scanThread.start();
-    }
-
-    @Override
-    public void onDestroyView() {
-        super.onDestroyView();
-        if (scanThread != null && scanThread.isAlive()) {
-            scanThread.interrupt();
-        }
+        cancelTasks();
+        runTask(tvOutput, () -> NetworkUtils.scanPorts(host, finalStart, finalEnd, finalTimeout));
     }
 }

@@ -9,13 +9,13 @@ import android.widget.EditText;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.fragment.app.Fragment;
 
-public class PublicIpFragment extends Fragment {
+public class PublicIpFragment extends NetworkFragment {
+
+    private static final String STATE_OUTPUT = "ip_geo_output";
 
     private EditText etQuery;
     private TextView tvOutput;
-    private Thread workerThread;
 
     @Nullable
     @Override
@@ -31,31 +31,21 @@ public class PublicIpFragment extends Fragment {
         tvOutput = view.findViewById(R.id.tv_ip_geo_output);
         Button btnRun = view.findViewById(R.id.btn_run_ip_geo);
 
+        restoreOutput(savedInstanceState, tvOutput, STATE_OUTPUT);
         btnRun.setOnClickListener(v -> runQuery());
     }
 
-    private void runQuery() {
-        if (workerThread != null && workerThread.isAlive()) {
-            workerThread.interrupt();
-        }
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        saveOutput(outState, tvOutput, STATE_OUTPUT);
+    }
 
+    private void runQuery() {
         String query = etQuery.getText().toString().trim();
         tvOutput.setText(R.string.loading);
 
-        workerThread = new Thread(() -> {
-            String result = NetworkUtils.getIpGeoInfo(query);
-            if (getActivity() != null) {
-                getActivity().runOnUiThread(() -> tvOutput.setText(result));
-            }
-        });
-        workerThread.start();
-    }
-
-    @Override
-    public void onDestroyView() {
-        super.onDestroyView();
-        if (workerThread != null && workerThread.isAlive()) {
-            workerThread.interrupt();
-        }
+        cancelTasks();
+        runTask(tvOutput, () -> NetworkUtils.getIpGeoInfo(query));
     }
 }

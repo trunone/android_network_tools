@@ -9,13 +9,13 @@ import android.widget.EditText;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.fragment.app.Fragment;
 
-public class HttpHeaderFragment extends Fragment {
+public class HttpHeaderFragment extends NetworkFragment {
+
+    private static final String STATE_OUTPUT = "http_output";
 
     private EditText etUrl;
     private TextView tvOutput;
-    private Thread workerThread;
 
     @Nullable
     @Override
@@ -31,31 +31,21 @@ public class HttpHeaderFragment extends Fragment {
         tvOutput = view.findViewById(R.id.tv_http_output);
         Button btnRun = view.findViewById(R.id.btn_run_http_inspect);
 
+        restoreOutput(savedInstanceState, tvOutput, STATE_OUTPUT);
         btnRun.setOnClickListener(v -> runInspect());
     }
 
-    private void runInspect() {
-        if (workerThread != null && workerThread.isAlive()) {
-            workerThread.interrupt();
-        }
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        saveOutput(outState, tvOutput, STATE_OUTPUT);
+    }
 
+    private void runInspect() {
         String url = etUrl.getText().toString().trim();
         tvOutput.setText(R.string.loading);
 
-        workerThread = new Thread(() -> {
-            String result = NetworkUtils.httpInspect(url);
-            if (getActivity() != null) {
-                getActivity().runOnUiThread(() -> tvOutput.setText(result));
-            }
-        });
-        workerThread.start();
-    }
-
-    @Override
-    public void onDestroyView() {
-        super.onDestroyView();
-        if (workerThread != null && workerThread.isAlive()) {
-            workerThread.interrupt();
-        }
+        cancelTasks();
+        runTask(tvOutput, () -> NetworkUtils.httpInspect(url));
     }
 }

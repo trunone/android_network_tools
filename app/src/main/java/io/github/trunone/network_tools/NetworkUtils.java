@@ -6,7 +6,6 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.RouteInfo;
 import java.io.BufferedReader;
-import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
@@ -14,9 +13,18 @@ import java.net.NetworkInterface;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 public class NetworkUtils {
+
+    private static final String INVALID_HOST =
+            "Invalid host. Only letters, digits, dots, hyphens, and colons are allowed, and it must not start with a hyphen.";
 
     public static String ping(String host) {
         return ping(host, 4, 1);
@@ -26,10 +34,19 @@ public class NetworkUtils {
         if (host == null || host.trim().isEmpty()) {
             return "Please enter a host.";
         }
-        if (!isValidHost(host)) {
-            return "Invalid host. Only alphanumeric characters, dots, hyphens, and colons are allowed.";
+        String cleanHost = host.trim();
+        if (!isValidHost(cleanHost)) {
+            return INVALID_HOST;
         }
-        return executeCommand("ping -c " + count + " -W " + timeout + " " + host);
+        if (count < 1 || count > 20) {
+            return "Invalid count. Must be between 1 and 20.";
+        }
+        if (timeout < 1 || timeout > 10) {
+            return "Invalid timeout. Must be between 1 and 10 seconds.";
+        }
+        long processTimeout = 5L + (long) count * timeout;
+        return executeCommand(processTimeout,
+                "ping", "-c", String.valueOf(count), "-W", String.valueOf(timeout), cleanHost);
     }
 
     public static String traceroute(String host) {
@@ -40,30 +57,38 @@ public class NetworkUtils {
         if (host == null || host.trim().isEmpty()) {
             return "Please enter a host.";
         }
-        if (!isValidHost(host)) {
-            return "Invalid host. Only alphanumeric characters, dots, hyphens, and colons are allowed.";
+        String cleanHost = host.trim();
+        if (!isValidHost(cleanHost)) {
+            return INVALID_HOST;
+        }
+        if (maxHops < 1 || maxHops > 30) {
+            return "Invalid max hops. Must be between 1 and 30.";
+        }
+        if (timeout < 1 || timeout > 5) {
+            return "Invalid timeout. Must be between 1 and 5 seconds.";
         }
         StringBuilder result = new StringBuilder();
-        result.append("Traceroute to ").append(host).append("\n");
+        result.append("Traceroute to ").append(cleanHost).append("\n");
 
         for (int ttl = 1; ttl <= maxHops; ttl++) {
-            String command = "ping -c 1 -t " + ttl + " -W " + timeout + " " + host;
-            String output = executeCommand(command);
+            if (Thread.currentThread().isInterrupted()) {
+                result.append("Trace stopped.\n");
+                break;
+            }
+            String output = executeCommand(timeout + 2L,
+                    "ping", "-c", "1", "-t", String.valueOf(ttl),
+                    "-W", String.valueOf(timeout), cleanHost);
 
-            if (output.contains("From")) {
-                String ip = parseIpFromPingOutput(output);
-                result.append(ttl).append("\t").append(ip).append("\n");
+            boolean replied = output.contains("bytes from");
+            boolean timeToLiveExceeded = output.contains("From ");
 
-                if (output.contains("1 packets transmitted, 1 received")) {
-                     if (output.contains("bytes from")) {
-                         result.append("Destination reached.\n");
-                         break;
-                     }
-                }
-            } else if (output.contains("bytes from")) {
-                 String ip = parseIpFromPingOutput(output);
-                 result.append(ttl).append("\t").append(ip).append("\n");
-                 break;
+            if (replied && !timeToLiveExceeded) {
+                result.append(ttl).append("\t").append(parseIpFromPingOutput(output)).append("\n");
+                result.append("Destination reached.\n");
+                break;
+            }
+            if (replied || timeToLiveExceeded) {
+                result.append(ttl).append("\t").append(parseIpFromPingOutput(output)).append("\n");
             } else {
                 result.append(ttl).append("\t*\n");
             }
@@ -76,7 +101,7 @@ public class NetworkUtils {
             return "";
         }
         try {
-            String lower = output.toLowerCase();
+            String lower = output.toLowerCase(Locale.ROOT);
             int fromIdx = lower.indexOf("bytes from ");
             if (fromIdx != -1) {
                 String sub = output.substring(fromIdx + 11).trim();
@@ -133,15 +158,15 @@ public class NetworkUtils {
             // /proc/net/arp is restricted on Android 10+ (API 29+) by SELinux
         }
 
-        String ipNeighOutput = executeCommand("ip neigh");
+        String ipNeighOutput = executeCommand(5, "ip", "neigh");
         if (ipNeighOutput == null || ipNeighOutput.trim().isEmpty() || ipNeighOutput.startsWith("Error")) {
-            String ipNeighborOutput = executeCommand("ip neighbor");
+            String ipNeighborOutput = executeCommand(5, "ip", "neighbor");
             if (ipNeighborOutput != null && !ipNeighborOutput.trim().isEmpty() && !ipNeighborOutput.startsWith("Error")) {
                 ipNeighOutput = ipNeighborOutput;
             }
         }
 
-        result.append("--- NEIGHBOR / ARP CACHE ---\n\n");
+        result.append("--- SYSTEM NEIGHBOR CACHE ---\n\n");
 
         boolean foundEntries = false;
         if (procArpSuccess && rawArpLines.size() > 1) {
@@ -160,7 +185,7 @@ public class NetworkUtils {
         }
 
         // Active neighbor probe for gateway and local network
-        result.append("--- ACTIVE LOCAL NEIGHBORS ---\n");
+        result.append("--- REACHABLE LOCAL HOSTS (ACTIVE PROBE) ---\n");
         List<String> activeNeighbors = discoverLocalNeighbors(context);
         if (!activeNeighbors.isEmpty()) {
             for (String neighbor : activeNeighbors) {
@@ -172,7 +197,9 @@ public class NetworkUtils {
         }
 
         if (!procArpSuccess) {
-            result.append("\nNote: On Android 10+ (API 29+), direct access to /proc/net/arp is restricted by Android OS SELinux policy for privacy protection. Active neighbor discovery above probes reachable hosts directly.\n");
+            result.append("\nNote: Android 10+ (API 29+) blocks apps from reading the kernel ARP/neighbor cache,"
+                    + " so MAC addresses and the full ARP table are not available without root or Shizuku."
+                    + " The list above is a reachability probe of your gateway and the usual gateway addresses.\n");
         }
 
         return result.toString();
@@ -244,12 +271,10 @@ public class NetworkUtils {
             try {
                 InetAddress addr = InetAddress.getByName(ip);
                 boolean reachable = false;
-                long start = System.currentTimeMillis();
                 try {
                     reachable = addr.isReachable(500);
                 } catch (Exception ignored) {
                 }
-                long duration = System.currentTimeMillis() - start;
 
                 if (!reachable) {
                     // Try connecting to a common port (e.g. 53 DNS or 80 HTTP) to trigger ARP resolution
@@ -323,7 +348,10 @@ public class NetworkUtils {
                 if (lp != null) {
                     for (RouteInfo route : lp.getRoutes()) {
                         if (route.isDefaultRoute()) {
-                            result.append("Default Gateway: ").append(route.getGateway().getHostAddress()).append("\n");
+                            InetAddress gateway = route.getGateway();
+                            result.append("Default Gateway: ")
+                                    .append(gateway != null ? gateway.getHostAddress() : "none")
+                                    .append("\n");
                             result.append("Interface: ").append(route.getInterface()).append("\n");
                         } else {
                             result.append("Route: ").append(route.getDestination().toString())
@@ -340,7 +368,7 @@ public class NetworkUtils {
         } else {
              result.append("Context is null, cannot retrieve gateway info via ConnectivityManager.\n");
              result.append("Attempting 'ip route' (may fail on modern Android):\n");
-             result.append(executeCommand("ip route"));
+             result.append(executeCommand(5, "ip", "route"));
         }
 
         return result.toString();
@@ -352,7 +380,7 @@ public class NetworkUtils {
         }
         String cleanHost = host.trim();
         if (!isValidHost(cleanHost)) {
-            return "Invalid host. Only alphanumeric characters, dots, hyphens, and colons are allowed.";
+            return INVALID_HOST;
         }
         StringBuilder sb = new StringBuilder();
         sb.append("DNS Lookup for ").append(cleanHost).append(":\n\n");
@@ -379,12 +407,12 @@ public class NetworkUtils {
         }
         String cleanHost = host.trim();
         if (!isValidHost(cleanHost)) {
-            return "Invalid host. Only alphanumeric characters, dots, hyphens, and colons are allowed.";
+            return INVALID_HOST;
         }
         if (startPort < 1 || startPort > 65535 || endPort < 1 || endPort > 65535 || startPort > endPort) {
             return "Invalid port range. Ports must be between 1 and 65535, with start <= end.";
         }
-        if (endPort - startPort > 1000) {
+        if (endPort - startPort + 1 > 1000) {
             return "Port range too large. Maximum 1000 ports at a time.";
         }
         if (timeoutMs <= 0) {
@@ -394,10 +422,12 @@ public class NetworkUtils {
         StringBuilder sb = new StringBuilder();
         sb.append("Scanning ").append(cleanHost).append(" (ports ").append(startPort).append("-").append(endPort).append(")...\n\n");
         int openCount = 0;
+        int scannedCount = 0;
+        boolean interrupted = false;
 
         for (int port = startPort; port <= endPort; port++) {
             if (Thread.currentThread().isInterrupted()) {
-                sb.append("\nScan interrupted.\n");
+                interrupted = true;
                 break;
             }
             try (java.net.Socket socket = new java.net.Socket()) {
@@ -407,8 +437,14 @@ public class NetworkUtils {
             } catch (Exception e) {
                 // Closed or filtered
             }
+            scannedCount++;
         }
-        sb.append("\nScan complete. ").append(openCount).append(" open port(s) found.\n");
+        if (interrupted) {
+            sb.append("\nScan stopped after ").append(scannedCount).append(" port(s). ")
+              .append(openCount).append(" open port(s) found.\n");
+        } else {
+            sb.append("\nScan complete. ").append(openCount).append(" open port(s) found.\n");
+        }
         return sb.toString();
     }
 
@@ -553,9 +589,10 @@ public class NetworkUtils {
         }
 
         String urlStr = target.isEmpty() ? "https://ipwho.is/" : "https://ipwho.is/" + target;
+        java.net.HttpURLConnection conn = null;
         try {
             java.net.URL url = new java.net.URL(urlStr);
-            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+            conn = (java.net.HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(6000);
@@ -566,17 +603,21 @@ public class NetworkUtils {
                 return "HTTP Error: Received response code " + responseCode;
             }
 
-            BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream()));
             StringBuilder response = new StringBuilder();
-            String inputLine;
-            while ((inputLine = in.readLine()) != null) {
-                response.append(inputLine);
+            try (BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
+                String inputLine;
+                while ((inputLine = in.readLine()) != null) {
+                    response.append(inputLine);
+                }
             }
-            in.close();
 
             return formatIpGeoJson(response.toString());
         } catch (Exception e) {
             return "Failed to fetch IP Geolocation information: " + e.getMessage();
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
         }
     }
 
@@ -602,7 +643,10 @@ public class NetworkUtils {
 
             org.json.JSONObject conn = obj.optJSONObject("connection");
             if (conn != null) {
-                sb.append("ASN:          AS").append(conn.opt("asn")).append("\n");
+                String asn = conn.optString("asn", "");
+                if (!asn.isEmpty()) {
+                    sb.append("ASN:          AS").append(asn).append("\n");
+                }
                 sb.append("ISP:          ").append(conn.optString("isp", "N/A")).append("\n");
                 sb.append("Organization: ").append(conn.optString("org", "N/A")).append("\n");
             }
@@ -623,14 +667,14 @@ public class NetworkUtils {
         if (query == null || query.trim().isEmpty()) {
             return "Please enter a domain or IP address.";
         }
-        String cleanQuery = query.trim().toLowerCase();
+        String cleanQuery = query.trim().toLowerCase(Locale.ROOT);
         if (cleanQuery.startsWith("http://")) cleanQuery = cleanQuery.substring(7);
         if (cleanQuery.startsWith("https://")) cleanQuery = cleanQuery.substring(8);
         int slashIdx = cleanQuery.indexOf('/');
         if (slashIdx != -1) cleanQuery = cleanQuery.substring(0, slashIdx);
 
         if (!isValidHost(cleanQuery)) {
-            return "Invalid host or IP. Only alphanumeric characters, dots, hyphens, and colons are allowed.";
+            return "Invalid host or IP. Only letters, digits, dots, hyphens, and colons are allowed, and it must not start with a hyphen.";
         }
 
         // Determine default WHOIS server
@@ -661,12 +705,18 @@ public class NetworkUtils {
     static String extractReferralServer(String whoisResponse) {
         if (whoisResponse == null) return null;
         for (String line : whoisResponse.split("\n")) {
-            String lower = line.toLowerCase();
-            if (lower.startsWith("whois:") || lower.startsWith("refer:") || lower.startsWith("registrant whois server:")) {
-                int colonIdx = line.indexOf(':');
+            String trimmed = line.trim();
+            String lower = trimmed.toLowerCase(Locale.ROOT);
+            if (lower.startsWith("whois:") || lower.startsWith("refer:")
+                    || lower.startsWith("referralserver:")
+                    || lower.startsWith("registrar whois server:")) {
+                int colonIdx = trimmed.indexOf(':');
                 if (colonIdx != -1) {
-                    String server = line.substring(colonIdx + 1).trim();
-                    if (server.startsWith("http://") || server.startsWith("https://")) {
+                    String server = trimmed.substring(colonIdx + 1).trim();
+                    if (server.startsWith("whois://")) {
+                        server = server.substring(8);
+                    }
+                    if (server.contains("://")) {
                         continue;
                     }
                     if (isValidHost(server)) {
@@ -704,7 +754,7 @@ public class NetworkUtils {
             return "Please enter a URL or host.";
         }
         String cleanUrl = urlInput.trim();
-        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+        if (!cleanUrl.matches("(?i)^https?://.*")) {
             cleanUrl = "https://" + cleanUrl;
         }
 
@@ -712,9 +762,10 @@ public class NetworkUtils {
         sb.append("Inspecting: ").append(cleanUrl).append("\n\n");
         long startTime = System.currentTimeMillis();
 
+        java.net.HttpURLConnection conn = null;
         try {
             java.net.URL url = new java.net.URL(cleanUrl);
-            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+            conn = (java.net.HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(8000);
@@ -733,45 +784,840 @@ public class NetworkUtils {
             java.util.Map<String, List<String>> headers = conn.getHeaderFields();
             for (java.util.Map.Entry<String, List<String>> entry : headers.entrySet()) {
                 String key = entry.getKey();
+                if (key == null) {
+                    // The status line was already printed above.
+                    continue;
+                }
+                if (key.startsWith("X-Android-")) {
+                    // Synthetic headers added by the platform HTTP stack.
+                    continue;
+                }
                 for (String val : entry.getValue()) {
-                    if (key == null) {
-                        sb.append(val).append("\n");
-                    } else {
-                        sb.append(key).append(": ").append(val).append("\n");
+                    sb.append(key).append(": ").append(val).append("\n");
+                }
+            }
+
+            return sb.toString();
+        } catch (Exception e) {
+            return sb.append("Request failed: ").append(e.getMessage()).toString();
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    /**
+     * Repeated TCP connect attempts. A refused connection also proves the host
+     * is reachable, which mirrors how PingTools reports TCP ping results.
+     */
+    public static String pingTcp(String host, int port, int count, int timeoutMs) {
+        if (host == null || host.trim().isEmpty()) {
+            return "Please enter a host.";
+        }
+        String cleanHost = host.trim();
+        if (!isValidHost(cleanHost)) {
+            return INVALID_HOST;
+        }
+        if (port < 1 || port > 65535) {
+            return "Invalid port. Must be between 1 and 65535.";
+        }
+        if (count < 1 || count > 20) {
+            return "Invalid count. Must be between 1 and 20.";
+        }
+        if (timeoutMs < 100 || timeoutMs > 10000) {
+            return "Invalid timeout. Must be between 100 and 10000 ms.";
+        }
+
+        InetAddress address;
+        try {
+            address = InetAddress.getByName(cleanHost);
+        } catch (Exception e) {
+            return "Unable to resolve host: " + e.getMessage();
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("TCP ping ").append(cleanHost).append(":").append(port)
+          .append(" (").append(count).append(" attempts, ").append(timeoutMs).append(" ms timeout)\n\n");
+
+        int reachable = 0;
+        long totalMs = 0;
+        long minMs = Long.MAX_VALUE;
+        long maxMs = 0;
+
+        for (int attempt = 1; attempt <= count; attempt++) {
+            if (Thread.currentThread().isInterrupted()) {
+                sb.append("\nStopped.\n");
+                break;
+            }
+            long start = System.nanoTime();
+            String state;
+            try (java.net.Socket socket = new java.net.Socket()) {
+                socket.connect(new java.net.InetSocketAddress(address, port), timeoutMs);
+                state = "open";
+            } catch (java.net.ConnectException refused) {
+                state = "closed";
+            } catch (java.net.SocketTimeoutException timeout) {
+                state = "timeout";
+            } catch (Exception e) {
+                state = "error: " + e.getMessage();
+            }
+            long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+
+            if ("open".equals(state) || "closed".equals(state)) {
+                reachable++;
+                totalMs += elapsedMs;
+                minMs = Math.min(minMs, elapsedMs);
+                maxMs = Math.max(maxMs, elapsedMs);
+            }
+            sb.append(attempt).append("\t").append(cleanHost).append(":").append(port)
+              .append("\t").append(state).append("\t").append(elapsedMs).append(" ms\n");
+        }
+
+        sb.append("\n").append(reachable).append("/").append(count).append(" reachable");
+        if (reachable > 0) {
+            sb.append(", avg ").append(totalMs / reachable).append(" ms")
+              .append(" (min ").append(minMs).append(", max ").append(maxMs).append(")");
+        }
+        sb.append("\n");
+        return sb.toString();
+    }
+
+    /**
+     * Repeated HTTP requests that report the status code and time to first byte.
+     */
+    public static String pingHttp(String urlInput, int count, int timeoutSeconds) {
+        if (urlInput == null || urlInput.trim().isEmpty()) {
+            return "Please enter a URL or host.";
+        }
+        String cleanUrl = urlInput.trim();
+        if (!cleanUrl.matches("(?i)^https?://.*")) {
+            cleanUrl = "https://" + cleanUrl;
+        }
+        if (count < 1 || count > 10) {
+            return "Invalid count. Must be between 1 and 10.";
+        }
+        if (timeoutSeconds < 1 || timeoutSeconds > 10) {
+            return "Invalid timeout. Must be between 1 and 10 seconds.";
+        }
+
+        java.net.URL url;
+        try {
+            url = new java.net.URL(cleanUrl);
+        } catch (Exception e) {
+            return "Invalid URL: " + e.getMessage();
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("HTTP ping ").append(cleanUrl)
+          .append(" (").append(count).append(" attempts, ").append(timeoutSeconds).append(" s timeout)\n\n");
+
+        int reachable = 0;
+        long totalMs = 0;
+        long minMs = Long.MAX_VALUE;
+        long maxMs = 0;
+
+        for (int attempt = 1; attempt <= count; attempt++) {
+            if (Thread.currentThread().isInterrupted()) {
+                sb.append("\nStopped.\n");
+                break;
+            }
+            java.net.HttpURLConnection conn = null;
+            long start = System.currentTimeMillis();
+            try {
+                conn = (java.net.HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(timeoutSeconds * 1000);
+                conn.setReadTimeout(timeoutSeconds * 1000);
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android NetworkTools/1.0)");
+                conn.connect();
+
+                int code = conn.getResponseCode();
+                String message = conn.getResponseMessage();
+                long elapsedMs = System.currentTimeMillis() - start;
+
+                if (code > 0) {
+                    reachable++;
+                    totalMs += elapsedMs;
+                    minMs = Math.min(minMs, elapsedMs);
+                    maxMs = Math.max(maxMs, elapsedMs);
+                }
+                sb.append(attempt).append("\t").append(code)
+                  .append(message != null ? " " + message : "")
+                  .append("\t").append(elapsedMs).append(" ms\n");
+            } catch (java.net.SocketTimeoutException timeout) {
+                sb.append(attempt).append("\ttimeout\t").append(System.currentTimeMillis() - start).append(" ms\n");
+            } catch (Exception e) {
+                sb.append(attempt).append("\terror: ").append(e.getMessage()).append("\n");
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        }
+
+        sb.append("\n").append(reachable).append("/").append(count).append(" responded");
+        if (reachable > 0) {
+            sb.append(", avg ").append(totalMs / reachable).append(" ms")
+              .append(" (min ").append(minMs).append(", max ").append(maxMs).append(")");
+        }
+        sb.append("\n");
+        return sb.toString();
+    }
+
+    /**
+     * One ICMP probe formatted for the watcher log.
+     */
+    public static String pingOnce(String host, int timeoutSeconds) {
+        String result = ping(host, 1, timeoutSeconds).trim();
+        if (result.startsWith("Invalid") || result.startsWith("Please")) {
+            return result;
+        }
+        if (result.contains("time=")) {
+            int start = result.indexOf("time=") + 5;
+            int end = result.indexOf(" ms", start);
+            if (end > start) {
+                return "UP     " + result.substring(start, end) + " ms";
+            }
+            return "UP";
+        }
+        if (result.contains("1 received") || result.contains("1 packets transmitted, 1 received")) {
+            return "UP";
+        }
+        return "DOWN";
+    }
+
+    /**
+     * Sweeps a private IPv4 range. MAC addresses are not available to apps on
+     * Android 10+, so this reports reachability, reverse-DNS names and latency.
+     */
+    public static String scanLan(String cidrInput, int timeoutMs) {
+        if (timeoutMs < 100 || timeoutMs > 5000) {
+            return "Invalid timeout. Must be between 100 and 5000 ms.";
+        }
+
+        CidrRange range;
+        try {
+            range = resolveCidr(cidrInput);
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+
+        long first = range.network;
+        long last = range.broadcast;
+        if (range.prefix <= 30) {
+            first++;
+            last--;
+        }
+        long totalHosts = last - first + 1;
+        if (totalHosts <= 0) {
+            return "The selected range has no usable hosts.";
+        }
+        if (totalHosts > 1024) {
+            return "Range too large. Maximum 1024 hosts at a time.";
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Scanning ").append(longToIpv4(range.network)).append("/").append(range.prefix)
+          .append(" (").append(totalHosts).append(" hosts, ").append(timeoutMs).append(" ms timeout)\n\n");
+
+        long started = System.currentTimeMillis();
+        int threads = (int) Math.min(48, Math.max(4, totalHosts));
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        List<Future<LanHost>> futures = new ArrayList<>();
+        try {
+            for (long ip = first; ip <= last; ip++) {
+                final String ipText = longToIpv4(ip);
+                futures.add(pool.submit(() -> probeLanHost(ipText, timeoutMs)));
+            }
+            pool.shutdown();
+
+            List<LanHost> hosts = new ArrayList<>();
+            for (Future<LanHost> future : futures) {
+                try {
+                    LanHost host = future.get();
+                    if (host != null && host.reachable) {
+                        hosts.add(host);
+                    }
+                } catch (Exception ignored) {
+                    // A cancelled or failed probe is simply skipped.
+                }
+            }
+
+            hosts.sort((a, b) -> Long.compare(ipv4ToLong(a.address), ipv4ToLong(b.address)));
+            if (hosts.isEmpty()) {
+                sb.append("No hosts responded. Check that the subnet is correct and that the network allows host discovery.\n");
+            } else {
+                for (LanHost host : hosts) {
+                    sb.append(String.format(Locale.US, "%-15s  %-30s  %d ms\n",
+                            host.address, host.hostName, host.rttMs));
+                }
+            }
+            long elapsed = System.currentTimeMillis() - started;
+            sb.append("\nFound ").append(hosts.size()).append(" reachable host(s) in ")
+              .append(String.format(Locale.US, "%.1f", elapsed / 1000.0)).append(" s.\n");
+        } finally {
+            pool.shutdownNow();
+        }
+        return sb.toString();
+    }
+
+    private static LanHost probeLanHost(String ip, int timeoutMs) {
+        long start = System.nanoTime();
+        try {
+            InetAddress address = InetAddress.getByName(ip);
+            boolean reachable = false;
+            try {
+                reachable = address.isReachable(Math.max(100, timeoutMs));
+            } catch (Exception ignored) {
+            }
+
+            if (!reachable) {
+                int[] ports = {443, 80, 22, 53};
+                for (int port : ports) {
+                    try (java.net.Socket socket = new java.net.Socket()) {
+                        socket.connect(new java.net.InetSocketAddress(address, port),
+                                Math.max(80, timeoutMs / 2));
+                        reachable = true;
+                        break;
+                    } catch (java.net.ConnectException refused) {
+                        reachable = true;
+                        break;
+                    } catch (Exception ignored) {
+                        // Filtered port: try the next one.
                     }
                 }
             }
 
-            conn.disconnect();
+            if (!reachable) {
+                return new LanHost(ip, "", false, 0);
+            }
+
+            long rttMs = (System.nanoTime() - start) / 1_000_000L;
+            String hostName = "";
+            try {
+                String resolved = address.getCanonicalHostName();
+                if (resolved != null && !resolved.equals(ip)) {
+                    hostName = resolved;
+                }
+            } catch (Exception ignored) {
+            }
+            return new LanHost(ip, hostName, true, rttMs);
+        } catch (Exception e) {
+            return new LanHost(ip, "", false, 0);
+        }
+    }
+
+    private static CidrRange resolveCidr(String input) {
+        if (input == null || input.trim().isEmpty()) {
+            return detectLocalRange();
+        }
+        String clean = input.trim();
+        int slash = clean.indexOf('/');
+        if (slash == -1) {
+            throw new IllegalArgumentException(
+                    "Enter the subnet as CIDR, for example 192.168.1.0/24.");
+        }
+        String ipPart = clean.substring(0, slash);
+        int prefix;
+        try {
+            prefix = Integer.parseInt(clean.substring(slash + 1));
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid prefix length.");
+        }
+        if (prefix < 0 || prefix > 32) {
+            throw new IllegalArgumentException("Invalid prefix length. Must be between 0 and 32.");
+        }
+        long ip = ipv4ToLong(ipPart.trim());
+        long mask = maskForPrefix(prefix);
+        long network = ip & mask;
+        long broadcast = network | (~mask & 0xFFFFFFFFL);
+        return new CidrRange(network, broadcast, prefix);
+    }
+
+    private static CidrRange detectLocalRange() {
+        try {
+            CidrRange best = null;
+            int bestRank = Integer.MAX_VALUE;
+            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            for (NetworkInterface nif : Collections.list(interfaces)) {
+                if (nif.isLoopback() || !nif.isUp()) {
+                    continue;
+                }
+                String name = nif.getName() == null ? "" : nif.getName();
+                int rank = name.startsWith("wlan") ? 0
+                        : name.startsWith("eth") ? 1
+                        : name.startsWith("rmnet") ? 3
+                        : 2;
+                if (rank >= bestRank) {
+                    continue;
+                }
+                for (InterfaceAddress interfaceAddress : nif.getInterfaceAddresses()) {
+                    if (interfaceAddress.getAddress() instanceof java.net.Inet4Address) {
+                        String hostAddress = interfaceAddress.getAddress().getHostAddress();
+                        if (hostAddress.startsWith("169.254.")) {
+                            continue;
+                        }
+                        int prefix = interfaceAddress.getNetworkPrefixLength();
+                        long ip = ipv4ToLong(hostAddress);
+                        long mask = maskForPrefix(prefix);
+                        long network = ip & mask;
+                        long broadcast = network | (~mask & 0xFFFFFFFFL);
+                        best = new CidrRange(network, broadcast, prefix);
+                        bestRank = rank;
+                        break;
+                    }
+                }
+            }
+            if (best != null) {
+                return best;
+            }
+        } catch (Exception ignored) {
+        }
+        throw new IllegalArgumentException(
+                "Could not detect the local network. Enter a CIDR such as 192.168.1.0/24.");
+    }
+
+    private static long maskForPrefix(int prefix) {
+        return prefix == 0 ? 0 : (0xFFFFFFFFL << (32 - prefix)) & 0xFFFFFFFFL;
+    }
+
+    static String validateHost(String host) {
+        if (host == null || host.trim().isEmpty()) {
+            return "Please enter a host.";
+        }
+        return isValidHost(host.trim()) ? null : INVALID_HOST;
+    }
+
+    static long ipv4ToLong(String ip) {
+        String[] parts = ip.split("\\.", -1);
+        if (parts.length != 4) {
+            throw new IllegalArgumentException("Invalid IPv4 address: " + ip);
+        }
+        long value = 0;
+        for (String part : parts) {
+            int octet;
+            try {
+                octet = Integer.parseInt(part);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Invalid IPv4 address: " + ip);
+            }
+            if (octet < 0 || octet > 255) {
+                throw new IllegalArgumentException("Invalid IPv4 address: " + ip);
+            }
+            value = (value << 8) | octet;
+        }
+        return value;
+    }
+
+    static String longToIpv4(long value) {
+        return ((value >>> 24) & 0xFF) + "." +
+               ((value >>> 16) & 0xFF) + "." +
+               ((value >>> 8) & 0xFF) + "." +
+               (value & 0xFF);
+    }
+
+    /**
+     * Sends an SSDP M-SEARCH and formats the devices that answer.
+     */
+    public static String discoverUpnp(int timeoutMs) {
+        if (timeoutMs < 500 || timeoutMs > 10000) {
+            timeoutMs = 3000;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("UPnP / SSDP discovery (").append(timeoutMs / 1000).append(" s)\n\n");
+
+        java.net.DatagramSocket socket = null;
+        try {
+            socket = new java.net.DatagramSocket();
+            socket.setSoTimeout(300);
+            String request = "M-SEARCH * HTTP/1.1\r\n"
+                    + "HOST: 239.255.255.250:1900\r\n"
+                    + "MAN: \"ssdp:discover\"\r\n"
+                    + "MX: 2\r\n"
+                    + "ST: ssdp:all\r\n\r\n";
+            byte[] payload = request.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            socket.send(new java.net.DatagramPacket(payload, payload.length,
+                    InetAddress.getByName("239.255.255.250"), 1900));
+
+            byte[] buffer = new byte[8192];
+            Map<String, String> devices = new LinkedHashMap<>();
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    java.net.DatagramPacket packet = new java.net.DatagramPacket(buffer, buffer.length);
+                    socket.receive(packet);
+                    String response = new String(packet.getData(), 0, packet.getLength(),
+                            java.nio.charset.StandardCharsets.UTF_8);
+                    String key = ssdpHeader(response, "USN");
+                    if (key == null || key.isEmpty()) {
+                        key = ssdpHeader(response, "LOCATION");
+                    }
+                    if (key == null || key.isEmpty()) {
+                        key = packet.getAddress().getHostAddress();
+                    }
+                    if (!devices.containsKey(key)) {
+                        devices.put(key, formatSsdpResponse(response,
+                                packet.getAddress().getHostAddress()));
+                    }
+                } catch (java.net.SocketTimeoutException ignored) {
+                    // Keep listening until the deadline.
+                }
+            }
+
+            if (devices.isEmpty()) {
+                sb.append("No UPnP devices responded. The network may block multicast, use AP isolation, or have no UPnP devices.\n");
+            } else {
+                for (String device : devices.values()) {
+                    sb.append(device).append("\n");
+                }
+                sb.append("Found ").append(devices.size()).append(" device(s).\n");
+            }
+        } catch (Exception e) {
+            sb.append("SSDP discovery failed: ").append(e.getMessage()).append("\n");
+        } finally {
+            if (socket != null) {
+                socket.close();
+            }
+        }
+        return sb.toString();
+    }
+
+    static String ssdpHeader(String response, String headerName) {
+        if (response == null) {
+            return null;
+        }
+        String prefix = headerName.toLowerCase(Locale.ROOT) + ":";
+        for (String line : response.split("\r\n|\n")) {
+            String trimmed = line.trim();
+            if (trimmed.toLowerCase(Locale.ROOT).startsWith(prefix)) {
+                return trimmed.substring(prefix.length()).trim();
+            }
+        }
+        return null;
+    }
+
+    static String formatSsdpResponse(String response, String sourceIp) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Device: ").append(sourceIp).append("\n");
+        String server = ssdpHeader(response, "SERVER");
+        if (server != null && !server.isEmpty()) {
+            sb.append("  Server:   ").append(server).append("\n");
+        }
+        String type = ssdpHeader(response, "ST");
+        if (type != null && !type.isEmpty()) {
+            sb.append("  Type:     ").append(type).append("\n");
+        }
+        String usn = ssdpHeader(response, "USN");
+        if (usn != null && !usn.isEmpty()) {
+            sb.append("  USN:      ").append(usn).append("\n");
+        }
+        String location = ssdpHeader(response, "LOCATION");
+        if (location != null && !location.isEmpty()) {
+            sb.append("  Location: ").append(location).append("\n");
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Simple HTTP download throughput measurement (not iPerf).
+     */
+    public static String speedTest(String urlInput) {
+        if (urlInput == null || urlInput.trim().isEmpty()) {
+            return "Please enter a URL.";
+        }
+        String cleanUrl = urlInput.trim();
+        if (!cleanUrl.matches("(?i)^https?://.*")) {
+            cleanUrl = "https://" + cleanUrl;
+        }
+
+        java.net.HttpURLConnection conn = null;
+        try {
+            java.net.URL url = new java.net.URL(cleanUrl);
+            conn = (java.net.HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(20000);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android NetworkTools/1.0)");
+            conn.setRequestProperty("Accept-Encoding", "identity");
+
+            long start = System.currentTimeMillis();
+            conn.connect();
+            int code = conn.getResponseCode();
+            long ttfb = System.currentTimeMillis() - start;
+            String message = conn.getResponseMessage();
+
+            StringBuilder sb = new StringBuilder();
+            sb.append("Speed test ").append(cleanUrl).append("\n\n");
+            sb.append("Response: ").append(code)
+              .append(message != null ? " " + message : "").append("\n");
+            sb.append("Latency (TTFB): ").append(ttfb).append(" ms\n");
+
+            if (code >= 400) {
+                return sb.append("The server returned an error, no download measured.\n").toString();
+            }
+
+            long contentLength = conn.getContentLengthLong();
+            long limit = 20L * 1024 * 1024;
+            long total = 0;
+            byte[] buffer = new byte[8192];
+            try (java.io.InputStream input = conn.getInputStream()) {
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    total += read;
+                    if (total >= limit) {
+                        break;
+                    }
+                }
+            }
+
+            long elapsedMs = Math.max(1, System.currentTimeMillis() - start);
+            double seconds = elapsedMs / 1000.0;
+            double megabitsPerSecond = (total * 8.0) / 1_000_000.0 / seconds;
+
+            sb.append("Downloaded: ").append(String.format(Locale.US, "%.2f", total / 1048576.0)).append(" MB")
+              .append(" in ").append(String.format(Locale.US, "%.2f", seconds)).append(" s\n");
+            if (contentLength > limit) {
+                sb.append("Stopped after 20 MB of a larger file.\n");
+            }
+            sb.append("Throughput: ").append(String.format(Locale.US, "%.2f", megabitsPerSecond)).append(" Mbps\n");
             return sb.toString();
         } catch (Exception e) {
-            return sb.append("Request failed: ").append(e.getMessage()).toString();
+            return "Speed test failed: " + e.getMessage();
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    /**
+     * Ping from several locations using check-host.net.
+     */
+    public static String geoPing(String host, int maxNodes) {
+        if (host == null || host.trim().isEmpty()) {
+            return "Please enter a host.";
+        }
+        String cleanHost = host.trim();
+        if (!isValidHost(cleanHost)) {
+            return INVALID_HOST;
+        }
+        if (maxNodes < 1 || maxNodes > 10) {
+            maxNodes = 5;
+        }
+
+        try {
+            String startUrl = "https://check-host.net/check-ping?host="
+                    + java.net.URLEncoder.encode(cleanHost, "UTF-8")
+                    + "&max_nodes=" + maxNodes;
+            org.json.JSONObject start = fetchJson(startUrl);
+            String requestId = start.optString("request_id", "");
+            org.json.JSONObject nodes = start.optJSONObject("nodes");
+            if (requestId.isEmpty() || nodes == null) {
+                return "GeoPing is unavailable: " + start.optString("error", "unexpected response");
+            }
+
+            org.json.JSONObject results = null;
+            for (int attempt = 0; attempt < 12; attempt++) {
+                Thread.sleep(1500);
+                results = fetchJson("https://check-host.net/check-result/" + requestId);
+                boolean pending = false;
+                java.util.Iterator<String> iterator = nodes.keys();
+                while (iterator.hasNext()) {
+                    if (results.optJSONArray(iterator.next()) == null) {
+                        pending = true;
+                        break;
+                    }
+                }
+                if (!pending) {
+                    break;
+                }
+            }
+            if (results == null) {
+                return "GeoPing timed out waiting for results.";
+            }
+
+            StringBuilder sb = new StringBuilder();
+            sb.append("GeoPing ").append(cleanHost).append(" (").append(nodes.length()).append(" nodes)\n\n");
+            int replied = 0;
+            java.util.Iterator<String> iterator = nodes.keys();
+            while (iterator.hasNext()) {
+                String node = iterator.next();
+                org.json.JSONArray meta = nodes.optJSONArray(node);
+                String location = meta != null
+                        ? meta.optString(2, "") + ", " + meta.optString(1, "")
+                        : node;
+
+                String status = "no response";
+                String latency = "";
+                org.json.JSONArray nodeResult = results.optJSONArray(node);
+                if (nodeResult != null && nodeResult.length() > 0) {
+                    org.json.JSONArray attempts = nodeResult.optJSONArray(0);
+                    if (attempts != null && attempts.length() > 0) {
+                        org.json.JSONArray attempt = attempts.optJSONArray(0);
+                        if (attempt != null) {
+                            String resultStatus = attempt.optString(0, "");
+                            if ("OK".equalsIgnoreCase(resultStatus)) {
+                                status = "OK";
+                                latency = String.format(Locale.US, "%.1f ms",
+                                        attempt.optDouble(1, 0.0) * 1000.0);
+                                replied++;
+                            } else {
+                                status = resultStatus;
+                            }
+                        }
+                    }
+                }
+                sb.append(String.format(Locale.US, "%-32s %-10s %s\n", location, status, latency));
+            }
+            sb.append("\n").append(replied).append("/").append(nodes.length()).append(" nodes replied.\n");
+            return sb.toString();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "GeoPing stopped.\n";
+        } catch (Exception e) {
+            return "GeoPing failed: " + e.getMessage() + "\n";
+        }
+    }
+
+    private static org.json.JSONObject fetchJson(String url) throws Exception {
+        java.net.HttpURLConnection conn = null;
+        try {
+            conn = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent", "Android NetworkTools/1.0");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                throw new java.io.IOException("HTTP " + code);
+            }
+            StringBuilder body = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(conn.getInputStream()))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    body.append(line);
+                }
+            }
+            return new org.json.JSONObject(body.toString());
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    private static final class CidrRange {
+        final long network;
+        final long broadcast;
+        final int prefix;
+
+        CidrRange(long network, long broadcast, int prefix) {
+            this.network = network;
+            this.broadcast = broadcast;
+            this.prefix = prefix;
+        }
+    }
+
+    private static final class LanHost {
+        final String address;
+        final String hostName;
+        final boolean reachable;
+        final long rttMs;
+
+        LanHost(String address, String hostName, boolean reachable, long rttMs) {
+            this.address = address;
+            this.hostName = hostName;
+            this.reachable = reachable;
+            this.rttMs = rttMs;
         }
     }
 
     private static boolean isValidHost(String host) {
-        return host.matches("^[a-zA-Z0-9.:-]+$");
+        return host != null
+                && !host.isEmpty()
+                && !host.startsWith("-")
+                && host.matches("^[a-zA-Z0-9.:-]+$");
     }
 
-    private static String executeCommand(String command) {
+    /**
+     * Runs a command without a shell, so user input can never be interpreted as
+     * shell syntax. Stdout and stderr are merged and the process is killed when
+     * it exceeds the timeout.
+     */
+    private static String executeCommand(long timeoutSeconds, String... command) {
         StringBuilder output = new StringBuilder();
+        Process process = null;
         try {
-            Process process = Runtime.getRuntime().exec(command);
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            String line;
-            while ((line = reader.readLine()) != null) {
-                output.append(line).append("\n");
-            }
+            ProcessBuilder builder = new ProcessBuilder(command);
+            builder.redirectErrorStream(true);
+            process = builder.start();
 
-            BufferedReader errorReader = new BufferedReader(new InputStreamReader(process.getErrorStream()));
-            while ((line = errorReader.readLine()) != null) {
-                output.append(line).append("\n");
-            }
+            Process running = process;
+            Thread reader = new Thread(() -> {
+                try (BufferedReader readerStream =
+                             new BufferedReader(new InputStreamReader(running.getInputStream()))) {
+                    String line;
+                    while ((line = readerStream.readLine()) != null) {
+                        synchronized (output) {
+                            output.append(line).append('\n');
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Process was killed or the stream closed.
+                }
+            });
+            reader.setDaemon(true);
+            reader.start();
 
-            process.waitFor();
+            if (!waitFor(process, timeoutSeconds)) {
+                process.destroy();
+                synchronized (output) {
+                    output.append("Command timed out after ")
+                            .append(timeoutSeconds).append("s.\n");
+                }
+            }
+            reader.join(1000);
         } catch (Exception e) {
             output.append("Error executing command: ").append(e.getMessage());
+        } finally {
+            if (process != null && isRunning(process)) {
+                process.destroy();
+            }
         }
         return output.toString();
+    }
+
+    /**
+     * Process.waitFor(long, TimeUnit) is only available from API 26 while this
+     * app supports API 24, so poll the exit value instead.
+     */
+    private static boolean waitFor(Process process, long timeoutSeconds) {
+        long deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
+        while (true) {
+            if (!isRunning(process)) {
+                return true;
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                return false;
+            }
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+    }
+
+    private static boolean isRunning(Process process) {
+        try {
+            process.exitValue();
+            return false;
+        } catch (IllegalThreadStateException e) {
+            return true;
+        }
     }
 }

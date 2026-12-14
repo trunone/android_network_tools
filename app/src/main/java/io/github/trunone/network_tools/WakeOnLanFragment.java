@@ -9,9 +9,10 @@ import android.widget.EditText;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.fragment.app.Fragment;
 
-public class WakeOnLanFragment extends Fragment {
+public class WakeOnLanFragment extends NetworkFragment {
+
+    private static final String STATE_OUTPUT = "wol_output";
 
     private EditText etMac;
     private EditText etBroadcast;
@@ -34,12 +35,19 @@ public class WakeOnLanFragment extends Fragment {
         tvOutput = view.findViewById(R.id.tv_wol_output);
         Button btnSend = view.findViewById(R.id.btn_send_wol);
 
+        restoreOutput(savedInstanceState, tvOutput, STATE_OUTPUT);
         btnSend.setOnClickListener(v -> sendWol());
     }
 
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        saveOutput(outState, tvOutput, STATE_OUTPUT);
+    }
+
     private void sendWol() {
-        String mac = etMac.getText().toString();
-        String broadcast = etBroadcast.getText().toString();
+        String mac = etMac.getText().toString().trim();
+        String broadcast = etBroadcast.getText().toString().trim();
         int port = 9;
         try {
             port = Integer.parseInt(etPort.getText().toString());
@@ -47,14 +55,10 @@ public class WakeOnLanFragment extends Fragment {
             // default
         }
 
-        tvOutput.setText("Sending Wake-on-LAN magic packet...");
+        tvOutput.setText(R.string.sending_wol);
         final int finalPort = port;
 
-        new Thread(() -> {
-            String result = NetworkUtils.sendWakeOnLan(mac, broadcast, finalPort);
-            if (getActivity() != null) {
-                getActivity().runOnUiThread(() -> tvOutput.setText(result));
-            }
-        }).start();
+        cancelTasks();
+        runTask(tvOutput, () -> NetworkUtils.sendWakeOnLan(mac, broadcast, finalPort));
     }
 }

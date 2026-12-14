@@ -1,47 +1,77 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:id="@+id/nav_local_network"
-        android:icon="@drawable/ic_nav_local_network"
-        android:title="@string/local_network" />
-    <item
-        android:id="@+id/nav_ping"
-        android:icon="@drawable/ic_nav_ping"
-        android:title="@string/ping" />
-    <item
-        android:id="@+id/nav_traceroute"
-        android:icon="@drawable/ic_nav_traceroute"
-        android:title="@string/traceroute" />
-    <item
-        android:id="@+id/nav_arp"
-        android:icon="@drawable/ic_nav_arp"
-        android:title="@string/arp" />
-    <item
-        android:id="@+id/nav_dns_lookup"
-        android:icon="@drawable/ic_nav_dns_lookup"
-        android:title="@string/dns_lookup" />
-    <item
-        android:id="@+id/nav_port_scanner"
-        android:icon="@drawable/ic_nav_port_scanner"
-        android:title="@string/port_scanner" />
-    <item
-        android:id="@+id/nav_subnet_calculator"
-        android:icon="@drawable/ic_nav_subnet_calculator"
-        android:title="@string/subnet_calculator" />
-    <item
-        android:id="@+id/nav_wake_on_lan"
-        android:icon="@drawable/ic_nav_wake_on_lan"
-        android:title="@string/wake_on_lan" />
-    <item
-        android:id="@+id/nav_ip_geo"
-        android:icon="@drawable/ic_nav_ip_geo"
-        android:title="@string/ip_geolocation" />
-    <item
-        android:id="@+id/nav_whois"
-        android:icon="@drawable/ic_nav_whois"
-        android:title="@string/whois_lookup" />
-    <item
-        android:id="@+id/nav_http_inspect"
-        android:icon="@drawable/ic_nav_http"
-        android:title="@string/http_inspect" />
+    <group android:checkableBehavior="single">
+        <item
+            android:id="@+id/nav_local_network"
+            android:icon="@drawable/ic_nav_local_network"
+            android:title="@string/local_network" />
+        <item
+            android:id="@+id/nav_ping"
+            android:icon="@drawable/ic_nav_ping"
+            android:title="@string/ping" />
+        <item
+            android:id="@+id/nav_traceroute"
+            android:icon="@drawable/ic_nav_traceroute"
+            android:title="@string/traceroute" />
+        <item
+            android:id="@+id/nav_arp"
+            android:icon="@drawable/ic_nav_arp"
+            android:title="@string/arp" />
+        <item
+            android:id="@+id/nav_lan_scan"
+            android:icon="@drawable/ic_nav_lan_scan"
+            android:title="@string/lan_scan" />
+        <item
+            android:id="@+id/nav_watcher"
+            android:icon="@drawable/ic_nav_watcher"
+            android:title="@string/watcher" />
+        <item
+            android:id="@+id/nav_dns_lookup"
+            android:icon="@drawable/ic_nav_dns_lookup"
+            android:title="@string/dns_lookup" />
+        <item
+            android:id="@+id/nav_port_scanner"
+            android:icon="@drawable/ic_nav_port_scanner"
+            android:title="@string/port_scanner" />
+        <item
+            android:id="@+id/nav_subnet_calculator"
+            android:icon="@drawable/ic_nav_subnet_calculator"
+            android:title="@string/subnet_calculator" />
+        <item
+            android:id="@+id/nav_wake_on_lan"
+            android:icon="@drawable/ic_nav_wake_on_lan"
+            android:title="@string/wake_on_lan" />
+        <item
+            android:id="@+id/nav_ip_geo"
+            android:icon="@drawable/ic_nav_ip_geo"
+            android:title="@string/ip_geolocation" />
+        <item
+            android:id="@+id/nav_whois"
+            android:icon="@drawable/ic_nav_whois"
+            android:title="@string/whois_lookup" />
+        <item
+            android:id="@+id/nav_http_inspect"
+            android:icon="@drawable/ic_nav_http"
+            android:title="@string/http_inspect" />
+        <item
+            android:id="@+id/nav_bonjour"
+            android:icon="@drawable/ic_nav_bonjour"
+            android:title="@string/bonjour" />
+        <item
+            android:id="@+id/nav_upnp"
+            android:icon="@drawable/ic_nav_upnp"
+            android:title="@string/upnp" />
+        <item
+            android:id="@+id/nav_speed_test"
+            android:icon="@drawable/ic_nav_speed_test"
+            android:title="@string/speed_test" />
+        <item
+            android:id="@+id/nav_geo_ping"
+            android:icon="@drawable/ic_nav_geo_ping"
+            android:title="@string/geo_ping" />
+        <item
+            android:id="@+id/nav_wifi"
+            android:icon="@drawable/ic_nav_wifi"
+            android:title="@string/wifi" />
+    </group>
 </menu>
