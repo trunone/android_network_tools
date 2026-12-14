@@ -45,6 +45,59 @@ public class NetworkUtilsTest {
     }
 
     @Test
+    public void testIperfValidation() {
+        assertEquals("Please enter a server.", NetworkUtils.iperfClient(null, 5201, 10, 1, false, false));
+        assertEquals("Please enter a server.", NetworkUtils.iperfClient("", 5201, 10, 1, false, false));
+        assertTrue(NetworkUtils.iperfClient("invalid host", 5201, 10, 1, false, false)
+                .contains("Invalid host"));
+        assertTrue(NetworkUtils.iperfClient("example.com", 0, 10, 1, false, false)
+                .contains("Invalid port"));
+        assertTrue(NetworkUtils.iperfClient("example.com", 5201, 0, 1, false, false)
+                .contains("Invalid duration"));
+        assertTrue(NetworkUtils.iperfClient("example.com", 5201, 61, 1, false, false)
+                .contains("Invalid duration"));
+        assertTrue(NetworkUtils.iperfClient("example.com", 5201, 10, 0, false, false)
+                .contains("Invalid streams"));
+        assertTrue(NetworkUtils.iperfClient("example.com", 5201, 10, 17, false, false)
+                .contains("Invalid streams"));
+    }
+
+    @Test
+    public void testFormatIperfResult() {
+        String json = "{\"end\":{\"sum_sent\":{\"bytes\":125000000,\"bits_per_second\":100000000},"
+                + "\"sum_received\":{\"bytes\":120000000,\"bits_per_second\":96000000}}}";
+        String result = NetworkUtils.formatIperfResult(
+                json, "example.com", 5201, 10, 1, false, false);
+        assertTrue(result.contains("iPerf3 TCP example.com:5201"));
+        assertTrue(result.contains("direction: upload"));
+        assertTrue(result.contains("Sender:   100.00 Mbps"));
+        assertTrue(result.contains("Receiver: 96.00 Mbps"));
+    }
+
+    @Test
+    public void testFormatIperfUdpResult() {
+        String json = "{\"end\":{\"sum_sent\":{\"bytes\":1000000,\"bits_per_second\":8000000},"
+                + "\"sum_received\":{\"bytes\":900000,\"bits_per_second\":7200000},"
+                + "\"sum\":{\"jitter_ms\":1.5,\"lost_percent\":10.0}}}";
+        String result = NetworkUtils.formatIperfResult(
+                json, "example.com", 5201, 5, 2, true, true);
+        assertTrue(result.contains("iPerf3 UDP"));
+        assertTrue(result.contains("direction: download"));
+        assertTrue(result.contains("Jitter:   1.50 ms, lost: 10.00%"));
+    }
+
+    @Test
+    public void testUdpTracerouteValidation() {
+        assertEquals("Please enter a host.", NetworkUtils.tracerouteUdp(null, 30, 1));
+        assertEquals("Please enter a host.", NetworkUtils.tracerouteUdp("", 30, 1));
+        assertTrue(NetworkUtils.tracerouteUdp("invalid host", 30, 1).contains("Invalid host"));
+        assertTrue(NetworkUtils.tracerouteUdp("8.8.8.8", 0, 1).contains("Invalid max hops"));
+        assertTrue(NetworkUtils.tracerouteUdp("8.8.8.8", 31, 1).contains("Invalid max hops"));
+        assertTrue(NetworkUtils.tracerouteUdp("8.8.8.8", 30, 0).contains("Invalid timeout"));
+        assertTrue(NetworkUtils.tracerouteUdp("8.8.8.8", 30, 6).contains("Invalid timeout"));
+    }
+
+    @Test
     public void testTracerouteArgumentBounds() {
         assertTrue(NetworkUtils.traceroute("127.0.0.1", 0, 1).contains("Invalid max hops"));
         assertTrue(NetworkUtils.traceroute("127.0.0.1", 31, 1).contains("Invalid max hops"));

@@ -26,6 +26,26 @@ import java.util.concurrent.atomic.AtomicLong;
 
 public class NetworkUtils {
 
+    private static final boolean NATIVE_AVAILABLE;
+
+    static {
+        boolean available;
+        try {
+            System.loadLibrary("networktools");
+            available = true;
+        } catch (UnsatisfiedLinkError e) {
+            available = false;
+        }
+        NATIVE_AVAILABLE = available;
+    }
+
+    private static native String nativeUdpTraceroute(String host, int maxHops,
+                                                     int timeoutMs, long networkHandle);
+
+    private static native String nativeIperfClient(String host, int port, int duration,
+                                                   int streams, boolean reverse,
+                                                   boolean udp);
+
     private static final String INVALID_HOST =
             "Invalid host. Only letters, digits, dots, hyphens, and colons are allowed, and it must not start with a hyphen.";
 
@@ -97,6 +117,123 @@ public class NetworkUtils {
             }
         }
         return result.toString();
+    }
+
+    public static String tracerouteUdp(String host, int maxHops, int timeoutSeconds) {
+        return tracerouteUdp(host, maxHops, timeoutSeconds, 0L);
+    }
+
+    public static String tracerouteUdp(String host, int maxHops, int timeoutSeconds,
+                                       long networkHandle) {
+        if (host == null || host.trim().isEmpty()) {
+            return "Please enter a host.";
+        }
+        String cleanHost = host.trim();
+        if (!isValidHost(cleanHost)) {
+            return INVALID_HOST;
+        }
+        if (maxHops < 1 || maxHops > 30) {
+            return "Invalid max hops. Must be between 1 and 30.";
+        }
+        if (timeoutSeconds < 1 || timeoutSeconds > 5) {
+            return "Invalid timeout. Must be between 1 and 5 seconds.";
+        }
+        if (!NATIVE_AVAILABLE) {
+            return "UDP traceroute is not available in this build.\n";
+        }
+        try {
+            String result = nativeUdpTraceroute(cleanHost, maxHops,
+                    timeoutSeconds * 1000, networkHandle);
+            return "UDP traceroute to " + cleanHost + "\n" + result;
+        } catch (UnsatisfiedLinkError | SecurityException e) {
+            return "UDP traceroute failed: " + e.getMessage() + "\n";
+        }
+    }
+
+    public static String iperfClient(String host, int port, int duration, int streams,
+                                     boolean reverse, boolean udp) {
+        if (host == null || host.trim().isEmpty()) {
+            return "Please enter a server.";
+        }
+        String cleanHost = host.trim();
+        if (!isValidHost(cleanHost)) {
+            return INVALID_HOST;
+        }
+        if (port < 1 || port > 65535) {
+            return "Invalid port. Must be between 1 and 65535.";
+        }
+        if (duration < 1 || duration > 60) {
+            return "Invalid duration. Must be between 1 and 60 seconds.";
+        }
+        if (streams < 1 || streams > 16) {
+            return "Invalid streams. Must be between 1 and 16.";
+        }
+        if (!NATIVE_AVAILABLE) {
+            return "iPerf3 is not available in this build.";
+        }
+        try {
+            String result = nativeIperfClient(cleanHost, port, duration, streams,
+                    reverse, udp);
+            if (result.startsWith("ERROR:")) {
+                return result.substring(6);
+            }
+            return formatIperfResult(result, cleanHost, port, duration, streams,
+                    reverse, udp);
+        } catch (UnsatisfiedLinkError | SecurityException e) {
+            return "iPerf3 failed: " + e.getMessage();
+        }
+    }
+
+    static String formatIperfResult(String json, String host, int port, int duration,
+                                    int streams, boolean reverse, boolean udp) {
+        try {
+            org.json.JSONObject root = new org.json.JSONObject(json);
+            String error = root.optString("error", "");
+            if (!error.isEmpty()) {
+                return "iPerf3 error: " + error;
+            }
+            org.json.JSONObject end = root.optJSONObject("end");
+            if (end == null) {
+                return json;
+            }
+            org.json.JSONObject sent = end.optJSONObject("sum_sent");
+            org.json.JSONObject received = end.optJSONObject("sum_received");
+            double sentMbps = sent != null
+                    ? sent.optDouble("bits_per_second", 0.0) / 1_000_000.0 : 0.0;
+            double receivedMbps = received != null
+                    ? received.optDouble("bits_per_second", 0.0) / 1_000_000.0 : 0.0;
+            double sentMb = sent != null ? sent.optDouble("bytes", 0.0) / 1_000_000.0 : 0.0;
+            double receivedMb = received != null
+                    ? received.optDouble("bytes", 0.0) / 1_000_000.0 : 0.0;
+            if (sentMbps <= 0 && receivedMbps <= 0) {
+                return "iPerf3 returned no data. The server may not support this "
+                        + "protocol or the requested rate.\n";
+            }
+
+            StringBuilder sb = new StringBuilder();
+            sb.append("iPerf3 ").append(udp ? "UDP" : "TCP").append(" ")
+              .append(host).append(":").append(port).append("\n");
+            sb.append("Duration: ").append(duration).append(" s, streams: ")
+              .append(streams).append(", direction: ")
+              .append(reverse ? "download" : "upload").append("\n\n");
+            if (sentMbps > 0) {
+                sb.append(String.format(Locale.US, "Sender:   %.2f Mbps (%.2f MB)\n",
+                        sentMbps, sentMb));
+            }
+            if (receivedMbps > 0) {
+                sb.append(String.format(Locale.US, "Receiver: %.2f Mbps (%.2f MB)\n",
+                        receivedMbps, receivedMb));
+            }
+            org.json.JSONObject sum = end.optJSONObject("sum");
+            if (udp && sum != null) {
+                sb.append(String.format(Locale.US, "Jitter:   %.2f ms, lost: %.2f%%\n",
+                        sum.optDouble("jitter_ms", 0.0),
+                        sum.optDouble("lost_percent", 0.0)));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return json;
+        }
     }
 
     static String parseIpFromPingOutput(String output) {

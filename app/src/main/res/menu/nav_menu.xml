@@ -66,6 +66,10 @@
             android:icon="@drawable/ic_nav_speed_test"
             android:title="@string/speed_test" />
         <item
+            android:id="@+id/nav_iperf"
+            android:icon="@drawable/ic_nav_iperf"
+            android:title="@string/iperf" />
+        <item
             android:id="@+id/nav_geo_ping"
             android:icon="@drawable/ic_nav_geo_ping"
             android:title="@string/geo_ping" />

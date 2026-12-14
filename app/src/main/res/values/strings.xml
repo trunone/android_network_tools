@@ -24,6 +24,8 @@
     <string name="scanning_ports">Scanning %1$s (ports %2$d-%3$d)…</string>
     <string name="loading_arp">Loading ARP table &amp; probing local neighbors…</string>
     <string name="sending_wol">Sending Wake-on-LAN magic packet…</string>
+    <string name="trace_mode_icmp">ICMP</string>
+    <string name="trace_mode_udp">UDP</string>
     <string name="ping_mode_icmp">ICMP</string>
     <string name="ping_mode_tcp">TCP</string>
     <string name="ping_mode_http">HTTP</string>
@@ -114,6 +116,20 @@
     <string name="upnp_scanning">Searching for UPnP devices…</string>
     <string name="section_upnp">UPNP / SSDP DEVICES</string>
     <string name="speed_test">Speed Test</string>
+    <string name="iperf">iPerf</string>
+    <string name="iperf_hint">Requires an iPerf3 server (default port 5201).</string>
+    <string name="iperf_port_hint">Server port</string>
+    <string name="default_iperf_port">5201</string>
+    <string name="iperf_duration_hint">Duration (sec)</string>
+    <string name="default_iperf_duration">10</string>
+    <string name="iperf_streams_hint">Streams</string>
+    <string name="default_iperf_streams">1</string>
+    <string name="iperf_mode_tcp">TCP</string>
+    <string name="iperf_mode_udp">UDP</string>
+    <string name="iperf_download">Download (reverse)</string>
+    <string name="run_iperf">Run iPerf3</string>
+    <string name="running_iperf">Running iPerf3…</string>
+    <string name="section_iperf">IPERF3 RESULTS</string>
     <string name="speed_url_hint">Download URL</string>
     <string name="default_speed_url">https://speed.cloudflare.com/__down?bytes=10000000</string>
     <string name="run_speed_test">Run Speed Test</string>

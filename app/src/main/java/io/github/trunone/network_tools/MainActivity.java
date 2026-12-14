@@ -267,6 +267,8 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             loadFragment(new UpnpFragment(), getString(R.string.upnp));
         } else if (id == R.id.nav_speed_test) {
             loadFragment(new SpeedTestFragment(), getString(R.string.speed_test));
+        } else if (id == R.id.nav_iperf) {
+            loadFragment(new IperfFragment(), getString(R.string.iperf));
         } else if (id == R.id.nav_geo_ping) {
             loadFragment(new GeoPingFragment(), getString(R.string.geo_ping));
         } else if (id == R.id.nav_wifi) {

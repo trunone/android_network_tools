@@ -1,5 +1,8 @@
 package io.github.trunone.network_tools;
 
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -9,6 +12,7 @@ import android.widget.EditText;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import com.google.android.material.button.MaterialButtonToggleGroup;
 
 public class TracerouteFragment extends NetworkFragment {
 
@@ -17,6 +21,7 @@ public class TracerouteFragment extends NetworkFragment {
     private EditText etHost;
     private EditText etMaxHops;
     private EditText etTimeout;
+    private MaterialButtonToggleGroup toggleMode;
     private TextView tvOutput;
 
     @Nullable
@@ -32,6 +37,7 @@ public class TracerouteFragment extends NetworkFragment {
         etHost = view.findViewById(R.id.et_trace_host);
         etMaxHops = view.findViewById(R.id.et_trace_hops);
         etTimeout = view.findViewById(R.id.et_trace_timeout);
+        toggleMode = view.findViewById(R.id.toggle_trace_mode);
         tvOutput = view.findViewById(R.id.tv_trace_output);
         Button btnRun = view.findViewById(R.id.btn_run_trace);
 
@@ -69,6 +75,21 @@ public class TracerouteFragment extends NetworkFragment {
         final int finalTimeout = timeout;
 
         cancelTasks();
-        runTask(tvOutput, () -> NetworkUtils.traceroute(host, finalMaxHops, finalTimeout));
+        if (toggleMode.getCheckedButtonId() == R.id.btn_trace_udp) {
+            long networkHandle = 0L;
+            ConnectivityManager manager = (ConnectivityManager) requireContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (manager != null) {
+                Network active = manager.getActiveNetwork();
+                if (active != null) {
+                    networkHandle = active.getNetworkHandle();
+                }
+            }
+            final long finalHandle = networkHandle;
+            runTask(tvOutput, () -> NetworkUtils.tracerouteUdp(
+                    host, finalMaxHops, finalTimeout, finalHandle));
+        } else {
+            runTask(tvOutput, () -> NetworkUtils.traceroute(host, finalMaxHops, finalTimeout));
+        }
     }
 }
