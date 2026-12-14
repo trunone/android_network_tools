@@ -46,6 +46,6 @@ public class SpeedTestFragment extends NetworkFragment {
         tvOutput.setText(R.string.running_speed_test);
 
         cancelTasks();
-        runTask(tvOutput, () -> NetworkUtils.speedTest(url));
+        runTask(tvOutput, () -> NetworkUtils.speedTestMulti(url, 4, 8));
     }
 }

@@ -55,6 +55,11 @@ public abstract class NetworkFragment extends Fragment {
     }
 
     protected final void runTask(@NonNull TextView target, @NonNull Callable<String> task) {
+        runTask(target, task, null);
+    }
+
+    protected final void runTask(@NonNull TextView target, @NonNull Callable<String> task,
+                                 @Nullable Runnable onComplete) {
         ensureExecutor();
         final int runGeneration = generation.get();
         taskRunning = true;
@@ -70,7 +75,7 @@ public abstract class NetworkFragment extends Fragment {
                         taskRunning = false;
                     }
                 }
-                if (runGeneration != generation.get() || result.isEmpty()) {
+                if (runGeneration != generation.get()) {
                     return;
                 }
                 final String text = result;
@@ -79,9 +84,13 @@ public abstract class NetworkFragment extends Fragment {
                     return;
                 }
                 activity.runOnUiThread(() -> {
-                    if (runGeneration == generation.get() && isAdded()
-                            && target.getWindowToken() != null) {
-                        target.setText(text);
+                    if (runGeneration == generation.get() && isAdded()) {
+                        if (!text.isEmpty() && target.getWindowToken() != null) {
+                            target.setText(text);
+                        }
+                        if (onComplete != null) {
+                            onComplete.run();
+                        }
                     }
                 });
             });

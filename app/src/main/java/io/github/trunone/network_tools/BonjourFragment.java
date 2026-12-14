@@ -4,6 +4,8 @@ import android.content.Context;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -43,6 +45,13 @@ public class BonjourFragment extends NetworkFragment {
     private final Set<String> seen = new HashSet<>();
     private boolean discovering;
     private int found;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable autoStop = () -> {
+        if (discovering) {
+            stopDiscovery(true);
+        }
+    };
 
     @Nullable
     @Override
@@ -99,6 +108,8 @@ public class BonjourFragment extends NetworkFragment {
         updateButton();
         tvOutput.setText(R.string.bonjour_scanning);
         tvOutput.append("\n\n");
+        handler.removeCallbacks(autoStop);
+        handler.postDelayed(autoStop, 10_000L);
 
         for (String type : SERVICE_TYPES) {
             NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
@@ -180,6 +191,7 @@ public class BonjourFragment extends NetworkFragment {
     }
 
     private void stopDiscovery(boolean userInitiated) {
+        handler.removeCallbacks(autoStop);
         discovering = false;
         updateButton();
         NsdManager manager = nsdManager;

@@ -17,9 +17,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class NetworkUtils {
 
@@ -989,10 +992,26 @@ public class NetworkUtils {
     }
 
     /**
+     * Receives streaming LAN scan results so the screen can show progress and
+     * let the user cancel a sweep.
+     */
+    public interface LanScanListener {
+        void onHost(String line);
+
+        void onProgress(int completed, int total);
+
+        boolean isCancelled();
+    }
+
+    /**
      * Sweeps a private IPv4 range. MAC addresses are not available to apps on
      * Android 10+, so this reports reachability, reverse-DNS names and latency.
      */
     public static String scanLan(String cidrInput, int timeoutMs) {
+        return scanLan(cidrInput, timeoutMs, null);
+    }
+
+    public static String scanLan(String cidrInput, int timeoutMs, LanScanListener listener) {
         if (timeoutMs < 100 || timeoutMs > 5000) {
             return "Invalid timeout. Must be between 100 and 5000 ms.";
         }
@@ -1019,13 +1038,18 @@ public class NetworkUtils {
         }
 
         StringBuilder sb = new StringBuilder();
-        sb.append("Scanning ").append(longToIpv4(range.network)).append("/").append(range.prefix)
-          .append(" (").append(totalHosts).append(" hosts, ").append(timeoutMs).append(" ms timeout)\n\n");
+        if (listener == null) {
+            sb.append("Scanning ").append(longToIpv4(range.network)).append("/").append(range.prefix)
+              .append(" (").append(totalHosts).append(" hosts, ").append(timeoutMs).append(" ms timeout)\n\n");
+        }
 
         long started = System.currentTimeMillis();
         int threads = (int) Math.min(48, Math.max(4, totalHosts));
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         List<Future<LanHost>> futures = new ArrayList<>();
+        List<LanHost> hosts = new ArrayList<>();
+        boolean cancelled = false;
+        int completed = 0;
         try {
             for (long ip = first; ip <= last; ip++) {
                 final String ipText = longToIpv4(ip);
@@ -1033,34 +1057,73 @@ public class NetworkUtils {
             }
             pool.shutdown();
 
-            List<LanHost> hosts = new ArrayList<>();
             for (Future<LanHost> future : futures) {
+                if (Thread.currentThread().isInterrupted()
+                        || (listener != null && listener.isCancelled())) {
+                    cancelled = true;
+                    break;
+                }
                 try {
                     LanHost host = future.get();
+                    completed++;
                     if (host != null && host.reachable) {
                         hosts.add(host);
+                        if (listener != null) {
+                            listener.onHost(formatLanHost(host));
+                        }
                     }
+                    if (listener != null) {
+                        listener.onProgress(completed, (int) totalHosts);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    cancelled = true;
+                    break;
                 } catch (Exception ignored) {
+                    completed++;
                     // A cancelled or failed probe is simply skipped.
                 }
             }
 
-            hosts.sort((a, b) -> Long.compare(ipv4ToLong(a.address), ipv4ToLong(b.address)));
-            if (hosts.isEmpty()) {
-                sb.append("No hosts responded. Check that the subnet is correct and that the network allows host discovery.\n");
-            } else {
-                for (LanHost host : hosts) {
-                    sb.append(String.format(Locale.US, "%-15s  %-30s  %d ms\n",
-                            host.address, host.hostName, host.rttMs));
+            if (cancelled) {
+                String stopped = "\nScan stopped after " + completed + " host(s).\n";
+                if (listener != null) {
+                    listener.onHost(stopped);
+                } else {
+                    sb.append(stopped);
                 }
+            } else if (listener != null) {
+                if (hosts.isEmpty()) {
+                    listener.onHost("No hosts responded. Check that the subnet is correct and that the network allows host discovery.\n");
+                }
+                long elapsed = System.currentTimeMillis() - started;
+                listener.onHost("\nFound " + hosts.size() + " reachable host(s) in "
+                        + String.format(Locale.US, "%.1f", elapsed / 1000.0) + " s.\n");
+            } else {
+                hosts.sort((a, b) -> Long.compare(ipv4ToLong(a.address), ipv4ToLong(b.address)));
+                if (hosts.isEmpty()) {
+                    sb.append("No hosts responded. Check that the subnet is correct and that the network allows host discovery.\n");
+                } else {
+                    for (LanHost host : hosts) {
+                        sb.append(formatLanHost(host));
+                    }
+                }
+                long elapsed = System.currentTimeMillis() - started;
+                sb.append("\nFound ").append(hosts.size()).append(" reachable host(s) in ")
+                  .append(String.format(Locale.US, "%.1f", elapsed / 1000.0)).append(" s.\n");
             }
-            long elapsed = System.currentTimeMillis() - started;
-            sb.append("\nFound ").append(hosts.size()).append(" reachable host(s) in ")
-              .append(String.format(Locale.US, "%.1f", elapsed / 1000.0)).append(" s.\n");
         } finally {
             pool.shutdownNow();
         }
-        return sb.toString();
+        return listener != null ? "" : sb.toString();
+    }
+
+    private static String formatLanHost(LanHost host) {
+        if (host.hostName == null || host.hostName.isEmpty()) {
+            return String.format(Locale.US, "%-15s  %d ms\n", host.address, host.rttMs);
+        }
+        return String.format(Locale.US, "%-15s  %-24s  %d ms\n",
+                host.address, host.hostName, host.rttMs);
     }
 
     private static LanHost probeLanHost(String ip, int timeoutMs) {
@@ -1238,8 +1301,14 @@ public class NetworkUtils {
                     + "MX: 2\r\n"
                     + "ST: ssdp:all\r\n\r\n";
             byte[] payload = request.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            socket.send(new java.net.DatagramPacket(payload, payload.length,
-                    InetAddress.getByName("239.255.255.250"), 1900));
+            InetAddress ssdpAddress = InetAddress.getByName("239.255.255.250");
+            socket.send(new java.net.DatagramPacket(payload, payload.length, ssdpAddress, 1900));
+            try {
+                Thread.sleep(250);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            socket.send(new java.net.DatagramPacket(payload, payload.length, ssdpAddress, 1900));
 
             byte[] buffer = new byte[8192];
             Map<String, String> devices = new LinkedHashMap<>();
@@ -1390,6 +1459,102 @@ public class NetworkUtils {
                 conn.disconnect();
             }
         }
+    }
+
+    /**
+     * Multi-stream HTTP download test sustained for a few seconds.
+     */
+    public static String speedTestMulti(String urlInput, int streams, int seconds) {
+        if (urlInput == null || urlInput.trim().isEmpty()) {
+            return "Please enter a URL.";
+        }
+        String cleanUrl = urlInput.trim();
+        if (!cleanUrl.matches("(?i)^https?://.*")) {
+            cleanUrl = "https://" + cleanUrl;
+        }
+        streams = Math.max(1, Math.min(8, streams));
+        seconds = Math.max(3, Math.min(15, seconds));
+        final String targetUrl = cleanUrl;
+
+        long deadline = System.currentTimeMillis() + seconds * 1000L;
+        long start = System.currentTimeMillis();
+        long perStreamLimit = 10L * 1024 * 1024;
+        AtomicLong totalBytes = new AtomicLong();
+        AtomicLong firstByteMs = new AtomicLong();
+        CountDownLatch done = new CountDownLatch(streams);
+        ExecutorService pool = Executors.newFixedThreadPool(streams);
+
+        for (int i = 0; i < streams; i++) {
+            pool.submit(() -> {
+                java.net.HttpURLConnection conn = null;
+                try {
+                    conn = (java.net.HttpURLConnection) new java.net.URL(targetUrl).openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(15000);
+                    conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android NetworkTools/1.0)");
+                    conn.setRequestProperty("Accept-Encoding", "identity");
+                    conn.connect();
+                    int code = conn.getResponseCode();
+                    if (code >= 400) {
+                        return;
+                    }
+                    long first = System.currentTimeMillis() - start;
+                    firstByteMs.compareAndSet(0, first);
+
+                    long readThisStream = 0;
+                    byte[] buffer = new byte[8192];
+                    try (java.io.InputStream input = conn.getInputStream()) {
+                        int read;
+                        while ((read = input.read(buffer)) != -1) {
+                            totalBytes.addAndGet(read);
+                            readThisStream += read;
+                            if (System.currentTimeMillis() >= deadline
+                                    || readThisStream >= perStreamLimit) {
+                                break;
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // A failed stream does not discard the others.
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                    done.countDown();
+                }
+            });
+        }
+
+        try {
+            done.await(seconds + 12L, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            pool.shutdownNow();
+        }
+
+        long elapsedMs = Math.max(1, System.currentTimeMillis() - start);
+        double elapsed = elapsedMs / 1000.0;
+        long bytes = totalBytes.get();
+        double mbps = (bytes * 8.0) / 1_000_000.0 / elapsed;
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Speed test (").append(streams).append(" streams, max ")
+          .append(seconds).append(" s)\n");
+        sb.append(cleanUrl).append("\n\n");
+        if (firstByteMs.get() > 0) {
+            sb.append("Latency (TTFB): ").append(firstByteMs.get()).append(" ms\n");
+        }
+        sb.append("Downloaded: ")
+          .append(String.format(Locale.US, "%.2f", bytes / 1048576.0)).append(" MB in ")
+          .append(String.format(Locale.US, "%.2f", elapsed)).append(" s\n");
+        sb.append("Throughput: ")
+          .append(String.format(Locale.US, "%.2f", mbps)).append(" Mbps\n");
+        if (bytes == 0) {
+            sb.append("No data received. Check the URL and the connection.\n");
+        }
+        return sb.toString();
     }
 
     /**

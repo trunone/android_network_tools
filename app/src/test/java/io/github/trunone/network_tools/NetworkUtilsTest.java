@@ -376,6 +376,39 @@ public class NetworkUtilsTest {
     }
 
     @Test
+    public void testSpeedTestMultiLocalServer() throws Exception {
+        byte[] body = new byte[50 * 1024];
+        try (java.net.ServerSocket serverSocket = new java.net.ServerSocket(0)) {
+            Thread serverThread = new Thread(() -> {
+                for (int i = 0; i < 2; i++) {
+                    try (java.net.Socket client = serverSocket.accept()) {
+                        java.io.BufferedReader in = new java.io.BufferedReader(
+                                new java.io.InputStreamReader(client.getInputStream()));
+                        String line;
+                        while ((line = in.readLine()) != null && !line.isEmpty()) {
+                            // Read request headers.
+                        }
+                        java.io.OutputStream out = client.getOutputStream();
+                        out.write(("HTTP/1.1 200 OK\r\nContent-Length: " + body.length + "\r\n\r\n")
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        out.write(body);
+                        out.flush();
+                    } catch (Exception ignored) {
+                        return;
+                    }
+                }
+            });
+            serverThread.start();
+            String result = NetworkUtils.speedTestMulti(
+                    "http://127.0.0.1:" + serverSocket.getLocalPort() + "/test", 2, 3);
+            assertTrue(result.contains("2 streams"));
+            assertTrue(result.contains("Downloaded:"));
+            assertTrue(result.contains("Mbps"));
+            serverThread.join(2000);
+        }
+    }
+
+    @Test
     public void testSsdpParsing() {
         String response = "HTTP/1.1 200 OK\r\n"
                 + "SERVER: Test/1.0 UPnP/1.1 MiniUPnPd/2.0\r\n"

@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Menu;
@@ -30,6 +31,12 @@ import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.navigation.NavigationView;
 
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
 public class MainActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
 
     private static final String STATE_TITLE = "state_title";
@@ -39,12 +46,22 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private MaterialToolbar toolbar;
     private int selectedItemId = R.id.nav_local_network;
 
+    private String pendingSaveText;
+
     private final ActivityResultLauncher<String> localNetworkPermission =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
                 if (!granted) {
                     Toast.makeText(this, R.string.local_network_permission_denied,
                             Toast.LENGTH_LONG).show();
                 }
+            });
+
+    private final ActivityResultLauncher<String> saveDocument =
+            registerForActivityResult(new ActivityResultContracts.CreateDocument("text/plain"), uri -> {
+                if (uri != null && pendingSaveText != null) {
+                    writeText(uri, pendingSaveText);
+                }
+                pendingSaveText = null;
             });
 
     @Override
@@ -108,6 +125,10 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             shareCurrentOutput();
             return true;
         }
+        if (item.getItemId() == R.id.action_save) {
+            saveCurrentOutput();
+            return true;
+        }
         return super.onOptionsItemSelected(item);
     }
 
@@ -129,6 +150,33 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         share.putExtra(Intent.EXTRA_SUBJECT, getString(R.string.share_subject));
         share.putExtra(Intent.EXTRA_TEXT, text);
         startActivity(Intent.createChooser(share, getString(R.string.share)));
+    }
+
+    private void saveCurrentOutput() {
+        String text = currentOutput();
+        if (text.isEmpty()) {
+            Toast.makeText(this, R.string.nothing_to_share, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pendingSaveText = text;
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+        saveDocument.launch("network-tools-" + stamp + ".txt");
+    }
+
+    private void writeText(Uri uri, String text) {
+        new Thread(() -> {
+            try (OutputStream output = getContentResolver().openOutputStream(uri)) {
+                if (output == null) {
+                    throw new java.io.IOException("No output stream");
+                }
+                output.write(text.getBytes(StandardCharsets.UTF_8));
+                runOnUiThread(() -> Toast.makeText(this, R.string.saved,
+                        Toast.LENGTH_SHORT).show());
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, R.string.save_failed,
+                        Toast.LENGTH_LONG).show());
+            }
+        }).start();
     }
 
     private void setupEdgeToEdge(NavigationView navigationView) {

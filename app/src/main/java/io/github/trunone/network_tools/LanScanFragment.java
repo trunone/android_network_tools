@@ -17,6 +17,29 @@ public class LanScanFragment extends NetworkFragment {
     private EditText etCidr;
     private EditText etTimeout;
     private TextView tvOutput;
+    private Button btnScan;
+    private boolean scanning;
+
+    private final NetworkUtils.LanScanListener listener = new NetworkUtils.LanScanListener() {
+        @Override
+        public void onHost(String line) {
+            if (scanning) {
+                appendOutput(tvOutput, line);
+            }
+        }
+
+        @Override
+        public void onProgress(int completed, int total) {
+            if (scanning && (completed == total || completed % 25 == 0)) {
+                appendOutput(tvOutput, "… " + completed + "/" + total + " scanned\n");
+            }
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return !scanning;
+        }
+    };
 
     @Nullable
     @Override
@@ -31,16 +54,29 @@ public class LanScanFragment extends NetworkFragment {
         etCidr = view.findViewById(R.id.et_lan_cidr);
         etTimeout = view.findViewById(R.id.et_lan_timeout);
         tvOutput = view.findViewById(R.id.tv_lan_output);
-        Button btnScan = view.findViewById(R.id.btn_run_lan_scan);
+        btnScan = view.findViewById(R.id.btn_run_lan_scan);
 
         restoreOutput(savedInstanceState, tvOutput, STATE_OUTPUT);
-        btnScan.setOnClickListener(v -> scanLan());
+        updateButton();
+        btnScan.setOnClickListener(v -> {
+            if (scanning) {
+                stopScan();
+            } else {
+                scanLan();
+            }
+        });
     }
 
     @Override
     public void onSaveInstanceState(@NonNull Bundle outState) {
         super.onSaveInstanceState(outState);
         saveOutput(outState, tvOutput, STATE_OUTPUT);
+    }
+
+    private void updateButton() {
+        if (btnScan != null) {
+            btnScan.setText(scanning ? R.string.stop_scan : R.string.scan_lan);
+        }
     }
 
     private void scanLan() {
@@ -53,10 +89,23 @@ public class LanScanFragment extends NetworkFragment {
         }
 
         String label = cidr.isEmpty() ? getString(R.string.local_network) : cidr;
+        scanning = true;
+        updateButton();
         tvOutput.setText(getString(R.string.scanning_lan, label));
+        tvOutput.append("\n\n");
 
         cancelTasks();
         int finalTimeout = timeout;
-        runTask(tvOutput, () -> NetworkUtils.scanLan(cidr, finalTimeout));
+        runTask(tvOutput, () -> NetworkUtils.scanLan(cidr, finalTimeout, listener), () -> {
+            scanning = false;
+            updateButton();
+        });
+    }
+
+    private void stopScan() {
+        scanning = false;
+        updateButton();
+        cancelTasks();
+        tvOutput.append("\nScan stopped.\n");
     }
 }

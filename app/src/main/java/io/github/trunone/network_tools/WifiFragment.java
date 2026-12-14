@@ -9,6 +9,7 @@ import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -161,6 +162,15 @@ public class WifiFragment extends NetworkFragment {
             }
             results.sort((a, b) -> Integer.compare(b.level, a.level));
 
+            long newestScan = 0;
+            for (ScanResult result : results) {
+                newestScan = Math.max(newestScan, result.timestamp);
+            }
+            if (newestScan > 0) {
+                long ageSeconds = Math.max(0,
+                        (SystemClock.elapsedRealtime() - newestScan) / 1000L);
+                sb.append("Scan age: ").append(ageSeconds).append(" s\n");
+            }
             sb.append("Visible networks (").append(results.size()).append(")\n\n");
             int shown = 0;
             for (ScanResult result : results) {
