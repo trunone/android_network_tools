@@ -4,12 +4,13 @@ plugins {
 
 android {
     namespace 'io.github.trunone.network_tools'
-    compileSdk 34
+    compileSdk 37
+    compileSdkMinor 0
 
     defaultConfig {
         applicationId "io.github.trunone.network_tools"
         minSdk 24
-        targetSdk 34
+        targetSdk 37
         versionCode 1
         versionName "1.0"
 

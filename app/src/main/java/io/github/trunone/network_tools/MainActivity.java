@@ -1,18 +1,33 @@
 package io.github.trunone.network_tools;
 
+import android.Manifest;
+import android.annotation.SuppressLint;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.View;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.ActionBarDrawerToggle;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
 import androidx.core.view.GravityCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.fragment.app.Fragment;
 import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.navigation.NavigationView;
 
 public class MainActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
@@ -24,9 +39,18 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private MaterialToolbar toolbar;
     private int selectedItemId = R.id.nav_local_network;
 
+    private final ActivityResultLauncher<String> localNetworkPermission =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+                if (!granted) {
+                    Toast.makeText(this, R.string.local_network_permission_denied,
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_main);
 
         toolbar = findViewById(R.id.toolbar);
@@ -40,6 +64,9 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
                 R.string.navigation_drawer_open, R.string.navigation_drawer_close);
         drawerLayout.addDrawerListener(toggle);
         toggle.syncState();
+
+        setupEdgeToEdge(navigationView);
+        maybeRequestLocalNetworkPermission();
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -84,11 +111,15 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         return super.onOptionsItemSelected(item);
     }
 
-    private void shareCurrentOutput() {
+    private String currentOutput() {
         Fragment fragment = getSupportFragmentManager().findFragmentById(R.id.fragment_container);
-        String text = fragment instanceof NetworkFragment
+        return fragment instanceof NetworkFragment
                 ? ((NetworkFragment) fragment).getShareText()
                 : "";
+    }
+
+    private void shareCurrentOutput() {
+        String text = currentOutput();
         if (text.isEmpty()) {
             Toast.makeText(this, R.string.nothing_to_share, Toast.LENGTH_SHORT).show();
             return;
@@ -98,6 +129,49 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         share.putExtra(Intent.EXTRA_SUBJECT, getString(R.string.share_subject));
         share.putExtra(Intent.EXTRA_TEXT, text);
         startActivity(Intent.createChooser(share, getString(R.string.share)));
+    }
+
+    private void setupEdgeToEdge(NavigationView navigationView) {
+        View appBar = findViewById(R.id.app_bar);
+        View fragmentContainer = findViewById(R.id.fragment_container);
+
+        ViewCompat.setOnApplyWindowInsetsListener(drawerLayout, (view, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout());
+            appBar.setPadding(0, bars.top, 0, 0);
+            navigationView.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            fragmentContainer.setPadding(bars.left, 0, bars.right, bars.bottom);
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(drawerLayout);
+
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        controller.setAppearanceLightStatusBars(false);
+        boolean night = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        controller.setAppearanceLightNavigationBars(!night);
+    }
+
+    @SuppressLint("NewApi")
+    private void maybeRequestLocalNetworkPermission() {
+        if (Build.VERSION.SDK_INT < 37) {
+            return;
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK)
+                == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.local_network_permission_title)
+                .setMessage(R.string.local_network_permission_rationale)
+                .setPositiveButton(R.string.continue_label, (dialog, which) ->
+                        localNetworkPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     @Override

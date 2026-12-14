@@ -79,6 +79,7 @@
     <string name="lan_cidr_hint">Subnet CIDR (blank = local network)</string>
     <string name="default_lan_timeout">300</string>
     <string name="scan_lan">Scan LAN</string>
+    <string name="stop_scan">Stop Scan</string>
     <string name="scanning_lan">Scanning %1$s…</string>
     <string name="section_lan_scan">LAN SCAN RESULTS</string>
     <string name="watcher">Watcher</string>
@@ -95,6 +96,15 @@
     <string name="bonjour_unavailable">mDNS discovery is not available on this device.</string>
     <string name="watcher_invalid_interval">Invalid interval. Must be between 2 and 3600 seconds.</string>
     <string name="watcher_invalid_timeout">Invalid timeout. Must be between 1 and 10 seconds.</string>
+    <string name="watcher_sound">Beep on failure</string>
+    <string name="watcher_background_note">The watcher keeps running in the background with a notification.</string>
+    <string name="watcher_notification_channel">Watcher</string>
+    <string name="watcher_notification_channel_desc">Host monitoring status</string>
+    <string name="watcher_notification_title">Watching %1$s</string>
+    <string name="watcher_notification_starting">Starting…</string>
+    <string name="watcher_notification_stop">Stop</string>
+    <string name="watcher_notifications_denied">Notifications are disabled; background status will not be visible.</string>
+    <string name="watcher_started">Watcher started in the background.</string>
     <string name="bonjour_scanning">Searching for mDNS services…</string>
     <string name="bonjour_none">No services found yet.</string>
     <string name="section_bonjour">BONJOUR / MDNS SERVICES</string>
@@ -122,5 +132,12 @@
     <string name="share">Share</string>
     <string name="share_subject">Network Tools result</string>
     <string name="nothing_to_share">Nothing to share yet.</string>
+    <string name="save">Save</string>
+    <string name="save_failed">Could not save the result.</string>
+    <string name="saved">Result saved.</string>
+    <string name="local_network_permission_title">Local network access</string>
+    <string name="local_network_permission_rationale">Android 17 requires permission to scan the LAN, discover Bonjour/UPnP devices, send Wake-on-LAN packets and ping local addresses.</string>
+    <string name="local_network_permission_denied">Local network access denied. LAN tools will not work until you grant it in system settings.</string>
+    <string name="continue_label">Continue</string>
     <string name="nav_header_subtitle">Network Diagnostics &amp; Utilities</string>
 </resources>

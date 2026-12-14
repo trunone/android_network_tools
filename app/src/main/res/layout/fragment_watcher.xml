@@ -84,11 +84,25 @@
                 app:icon="@drawable/ic_play"
                 app:iconGravity="textStart" />
 
+            <com.google.android.material.checkbox.MaterialCheckBox
+                android:id="@+id/cb_watch_sound"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/watcher_sound" />
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
                 android:text="@string/watcher_hint"
+                android:textColor="?attr/colorOnSurfaceVariant"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/watcher_background_note"
                 android:textColor="?attr/colorOnSurfaceVariant"
                 android:textSize="12sp" />
 
